@@ -181,12 +181,6 @@
                     {# ---- System ---- #}
                     <li class="px-3 pt-4 pb-1 text-xs font-semibold uppercase tracking-wide text-slate-400 notosan">{{ t('nav.category.system') }}</li>
                     <li>
-                        <a href="/{{ currentTenantSlug ? currentTenantSlug ~ '/' : '' }}{{ navCompanySlug ? navCompanySlug ~ '/' : '' }}dashboard/reports" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-700 rounded-lg hover:bg-slate-100 notosan">
-                            <i class="fas fa-chart-bar w-5 text-center text-slate-500"></i>
-                            {{ t('nav.reports') }}
-                        </a>
-                    </li>
-                    <li>
                         <a href="/{{ currentTenantSlug ? currentTenantSlug ~ '/' : '' }}{{ navCompanySlug ? navCompanySlug ~ '/' : '' }}dashboard/settings" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-700 rounded-lg hover:bg-slate-100 notosan">
                             <i class="fas fa-cog w-5 text-center text-slate-500"></i>
                             {{ t('nav.settings') }}

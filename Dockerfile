@@ -1,7 +1,7 @@
 # -----------------------------------------
 # STAGE 1: The UI Engine (Svelte & Tailwind)
 # -----------------------------------------
-FROM node:20-bookworm-slim AS frontend-builder
+FROM node:22-bookworm-slim AS frontend-builder
 WORKDIR /app
 
 # 1. Install frontend dependencies first (better Docker caching)

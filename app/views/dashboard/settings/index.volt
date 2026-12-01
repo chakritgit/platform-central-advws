@@ -44,17 +44,6 @@
         </div>
     </section>
 
-    {# ---------- Time & Attendance ---------- #}
-    <section class="mt-10">
-        <div class="mb-4">
-            <h2 class="text-lg font-semibold text-slate-900 notosan">{{ t('settings.index.category.time_attendance') }}</h2>
-            <p class="text-sm text-slate-500 notosan">{{ t('settings.index.category.time_attendance_desc') }}</p>
-        </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-
-        </div>
-    </section>
-
     {# ---------- System ---------- #}
     <section class="mt-10">
         <div class="mb-4">

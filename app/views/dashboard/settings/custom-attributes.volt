@@ -14,29 +14,6 @@
         </a>
     </div>
     
-    <div class="mb-4 flex flex-wrap gap-2">
-        <a href="/{{ currentTenantSlug }}/{{ currentCompanySlug }}/dashboard/settings/custom-attributes"
-            class="filter-pill px-3 py-1 text-sm font-medium rounded-full border transition
-            {% if entityFilter == '' %}bg-blue-100 text-blue-700 border-blue-200 hover:bg-blue-200{% else %}bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200{% endif %}">
-            {{ t('common.all') }}
-        </a>
-        <a href="/{{ currentTenantSlug }}/{{ currentCompanySlug }}/dashboard/settings/custom-attributes?entity=companies"
-            class="filter-pill px-3 py-1 text-sm font-medium rounded-full border transition
-            {% if entityFilter == 'companies' %}bg-blue-100 text-blue-700 border-blue-200 hover:bg-blue-200{% else %}bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200{% endif %}">
-            {{ t('nav.companies') }}
-        </a>
-        <a href="/{{ currentTenantSlug }}/{{ currentCompanySlug }}/dashboard/settings/custom-attributes?entity=positions"
-            class="filter-pill px-3 py-1 text-sm font-medium rounded-full border transition
-            {% if entityFilter == 'positions' %}bg-blue-100 text-blue-700 border-blue-200 hover:bg-blue-200{% else %}bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200{% endif %}">
-            {{ t('nav.positions') }}
-        </a>
-        <a href="/{{ currentTenantSlug }}/{{ currentCompanySlug }}/dashboard/settings/custom-attributes?entity=employees"
-            class="filter-pill px-3 py-1 text-sm font-medium rounded-full border transition
-            {% if entityFilter == 'employees' %}bg-blue-100 text-blue-700 border-blue-200 hover:bg-blue-200{% else %}bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200{% endif %}">
-            {{ t('nav.employees') }}
-        </a>
-    </div>
-
     {% if attributes|length > 0 %}
     <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div class="p-4 border-b border-slate-200 flex items-center gap-3">
@@ -63,7 +40,7 @@
                         <td class="px-6 py-4 font-medium text-slate-900">{{ attr['name'] }}</td>
                         <td class="px-6 py-4 text-center">
                             <span class="inline-flex items-center px-2.5 py-0.5 rounded text-xs font-medium
-                                {% if attr['attribute_entity'] == 'employees' %}bg-emerald-100 text-emerald-700{% elseif attr['attribute_entity'] == 'positions' %}bg-blue-100 text-blue-700{% elseif attr['attribute_entity'] == 'companies' %}bg-purple-100 text-purple-700{% else %}bg-slate-100 text-slate-600{% endif %}">
+                                {% if attr['attribute_entity'] == 'companies' %}bg-purple-100 text-purple-700{% else %}bg-slate-100 text-slate-600{% endif %}">
                                 {{ attr['attribute_entity']|capitalize }}
                             </span>
                         </td>

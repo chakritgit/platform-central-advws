@@ -96,12 +96,6 @@ $tenantGroup->addGet('', [
 $tenantGroup->addGet('/dashboard', [
     'action' => 'companiesDashboard'
 ]);
-$tenantGroup->addGet('/dashboard/filter-employees', [
-    'action' => 'filterEmployees'
-]);
-$tenantGroup->addGet('/dashboard/filter-employees-by-age', [
-    'action' => 'filterEmployeesByAge'
-]);
 $tenantGroup->addGet('/dashboard/settings', [
     'action' => 'settings'
 ]);
@@ -159,12 +153,6 @@ $tenantGroup->addPost('/dashboard/translations/store', [
 $tenantGroup->addPost('/dashboard/translations/delete/{id:[0-9]+}', [
     'controller' => 'translation',
     'action' => 'delete'
-]);
-
-// HR Reports routes (company-scoped, date-filtered analytics)
-$tenantGroup->addGet('/dashboard/reports', [
-    'controller' => 'hr-reports',
-    'action' => 'index'
 ]);
 
 $router->mount($tenantGroup);

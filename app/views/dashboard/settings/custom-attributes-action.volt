@@ -39,8 +39,6 @@
                     <select id="attribute_entity" name="attribute_entity" required
                         class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-sm bg-white">
                         <option value="">{{ t('settings.custom_attributes.select_entity') }}</option>
-                        <option value="employees" {% if mode == 'edit' and attribute['attribute_entity'] == 'employees' %}selected{% endif %}>{{ t('nav.employees') }}</option>
-                        <option value="positions" {% if mode == 'edit' and attribute['attribute_entity'] == 'positions' %}selected{% endif %}>{{ t('nav.positions') }}</option>
                         <option value="companies" {% if mode == 'edit' and attribute['attribute_entity'] == 'companies' %}selected{% endif %}>{{ t('nav.companies') }}</option>
                     </select>
                     <p class="text-xs text-slate-500 mt-1">{{ t('settings.custom_attributes.applies_to_hint') }}</p>

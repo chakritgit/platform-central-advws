@@ -30,7 +30,6 @@
                         <th class="px-6 py-3">{{ t('common.name') }}</th>
                         <th class="px-6 py-3">{{ t('company.list.slug') }}</th>
                         <th class="px-6 py-3 text-center">{{ t('common.status') }}</th>
-                        <th class="px-6 py-3 text-center">{{ t('dashboard.employees') }}</th>
                         {% for attr in customAttributes %}
                         <th class="px-6 py-3">{{ attr['name'] }}</th>
                         {% endfor %}
@@ -43,7 +42,9 @@
                     {% for company in companies %}
                     <tr class="hover:bg-slate-50 transition-colors">
                         <td class="px-6 py-4 font-medium text-slate-900">
-                            {{ company['name'] }}
+                            <a href="/{{ company['tenant_slug'] | default('default') }}/{{ company['slug'] }}/dashboard" class="text-blue-600 hover:text-blue-800">
+                                {{ company['name'] }}
+                            </a>
                         </td>
                         <td class="px-6 py-4 text-slate-600 font-mono text-xs">
                             {{ company['slug'] }}
@@ -58,11 +59,6 @@
                                 {{ t('company.status.suspended') }}
                             </span>
                             {% endif %}
-                        </td>
-                        <td class="px-6 py-4 text-center">
-                            <a href="/{{ company['tenant_slug'] | default('default') }}/{{ company['slug'] }}/dashboard" class="text-blue-600 hover:text-blue-800 font-medium">
-                                {{ employeeCounts[company['id']] | default(0) }}
-                            </a>
                         </td>
                         {% for attr in customAttributes %}
                         <td class="px-6 py-4 text-slate-600">

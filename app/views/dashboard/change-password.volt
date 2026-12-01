@@ -31,8 +31,8 @@
                     <!-- Strength meter (progress bar) -->
                     <div class="mt-2">
                         <div class="flex items-center justify-between mb-1">
-                            <span class="text-xs text-slate-500 notosan">{{ t('emp.auth.password_strength') }}</span>
-                            <span id="strength-label" class="text-xs font-medium text-slate-400 notosan">{{ t('emp.auth.strength_none') }}</span>
+                            <span class="text-xs text-slate-500 notosan">{{ t('auth.strength') }}</span>
+                            <span id="strength-label" class="text-xs font-medium text-slate-400 notosan">{{ t('auth.strength_none') }}</span>
                         </div>
                         <!-- Track -->
                         <div class="h-2 w-full rounded-full bg-slate-200 overflow-hidden">
@@ -45,19 +45,19 @@
                         </div>
                         <ul class="mt-2 space-y-1" id="criteria-list">
                             <li id="crit-length" class="flex items-center gap-1.5 text-xs text-slate-400 notosan transition-colors">
-                                <i class="fas fa-circle text-[6px]"></i> {{ t('emp.auth.crit_length') }}
+                                <i class="fas fa-circle text-[6px]"></i> {{ t('auth.rule_length') }}
                             </li>
                             <li id="crit-upper" class="flex items-center gap-1.5 text-xs text-slate-400 notosan transition-colors">
-                                <i class="fas fa-circle text-[6px]"></i> {{ t('emp.auth.crit_upper') }}
+                                <i class="fas fa-circle text-[6px]"></i> {{ t('auth.rule_upper') }}
                             </li>
                             <li id="crit-lower" class="flex items-center gap-1.5 text-xs text-slate-400 notosan transition-colors">
-                                <i class="fas fa-circle text-[6px]"></i> {{ t('emp.auth.crit_lower') }}
+                                <i class="fas fa-circle text-[6px]"></i> {{ t('auth.rule_lower') }}
                             </li>
                             <li id="crit-digit" class="flex items-center gap-1.5 text-xs text-slate-400 notosan transition-colors">
-                                <i class="fas fa-circle text-[6px]"></i> {{ t('emp.auth.crit_digit') }}
+                                <i class="fas fa-circle text-[6px]"></i> {{ t('auth.rule_number') }}
                             </li>
                             <li id="crit-special" class="flex items-center gap-1.5 text-xs text-slate-400 notosan transition-colors">
-                                <i class="fas fa-circle text-[6px]"></i> {{ t('emp.auth.crit_special') }}
+                                <i class="fas fa-circle text-[6px]"></i> {{ t('auth.rule_special') }}
                             </li>
                         </ul>
                     </div>
@@ -102,12 +102,12 @@
 
     // Colour + label per strength level (0-5).
     var levels = [
-        { bar: 'bg-slate-200',  text: 'text-slate-400',  label: '{{ t('emp.auth.strength_none') }}' },       // 0
-        { bar: 'bg-red-500',    text: 'text-red-600',    label: '{{ t('emp.auth.strength_very_weak') }}' },  // 1
-        { bar: 'bg-orange-500', text: 'text-orange-600', label: '{{ t('emp.auth.strength_weak') }}' },       // 2
-        { bar: 'bg-amber-500',  text: 'text-amber-600',  label: '{{ t('emp.auth.strength_fair') }}' },       // 3
-        { bar: 'bg-lime-500',   text: 'text-lime-600',   label: '{{ t('emp.auth.strength_good') }}' },       // 4
-        { bar: 'bg-green-500',  text: 'text-green-600',  label: '{{ t('emp.auth.strength_strong') }}' },     // 5
+        { bar: 'bg-slate-200',  text: 'text-slate-400',  label: '{{ t('auth.strength_none') }}' },       // 0
+        { bar: 'bg-red-500',    text: 'text-red-600',    label: '{{ t('auth.strength_very_weak') }}' },  // 1
+        { bar: 'bg-orange-500', text: 'text-orange-600', label: '{{ t('auth.strength_weak') }}' },       // 2
+        { bar: 'bg-amber-500',  text: 'text-amber-600',  label: '{{ t('auth.strength_fair') }}' },       // 3
+        { bar: 'bg-lime-500',   text: 'text-lime-600',   label: '{{ t('auth.strength_good') }}' },       // 4
+        { bar: 'bg-green-500',  text: 'text-green-600',  label: '{{ t('auth.strength_strong') }}' },     // 5
     ];
 
     function setCriterion(id, ok) {
@@ -180,10 +180,10 @@
 
         matchIndicator.classList.remove('hidden');
         if (np === cp) {
-            matchIndicator.textContent = '{{ t('emp.auth.passwords_match') }}';
+            matchIndicator.textContent = '{{ t('auth.passwords_match') }}';
             matchIndicator.className = 'mt-1 text-xs notosan text-green-600';
         } else {
-            matchIndicator.textContent = '{{ t('emp.auth.passwords_dont_match') }}';
+            matchIndicator.textContent = '{{ t('auth.passwords_dont_match') }}';
             matchIndicator.className = 'mt-1 text-xs notosan text-red-600';
         }
     };

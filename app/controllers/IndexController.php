@@ -311,12 +311,9 @@ class IndexController extends Controller
             }
         }
 
-        $employeeCounts = [];
-
         $this->view->setVar('companies', $companies);
         $this->view->setVar('customAttributes', $customAttributes);
         $this->view->setVar('companyAttributes', $companyAttributes);
-        $this->view->setVar('employeeCounts', $employeeCounts);
         $this->view->setVar('isSuperAdmin', $this->isSuperAdmin());
         $this->view->pick('dashboard/companies');
     }

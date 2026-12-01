@@ -25,7 +25,6 @@ return [
     'sysadmin.dashboard.admin_users' => ['en' => 'Admin Users', 'th' => 'ผู้ใช้ผู้ดูแล'],
     'sysadmin.dashboard.super_admins' => ['en' => 'Super Admins', 'th' => 'ผู้ดูแลระบบสูงสุด'],
     'sysadmin.dashboard.tenant_admins' => ['en' => 'Tenant Admins', 'th' => 'ผู้ดูแลผู้เช่า'],
-    'sysadmin.dashboard.employees' => ['en' => 'Employees', 'th' => 'พนักงาน'],
     'sysadmin.dashboard.recent_activity' => ['en' => 'Recent Platform Activity', 'th' => 'กิจกรรมล่าสุดของระบบ'],
     'sysadmin.dashboard.view_all' => ['en' => 'View all', 'th' => 'ดูทั้งหมด'],
     'sysadmin.dashboard.tenants_desc' => ['en' => 'Create, edit, suspend, and delete tenants.', 'th' => 'สร้าง แก้ไข ระงับ และลบผู้เช่า'],
@@ -62,7 +61,7 @@ return [
     'sysadmin.tenants.back'       => ['en' => 'Back to tenants', 'th' => 'กลับไปยังผู้เช่า'],
     'sysadmin.tenants.create_subtitle' => ['en' => 'Add a new top-level customer organization.', 'th' => 'เพิ่มองค์กรลูกค้าระดับบนสุดใหม่'],
     'sysadmin.tenants.edit_subtitle' => ['en' => 'Update tenant details.', 'th' => 'อัปเดตรายละเอียดผู้เช่า'],
-    'sysadmin.tenants.confirm_delete' => ['en' => 'Deleting a tenant cascades to ALL its companies, employees, positions, leave, and overtime data. This cannot be undone. Continue?', 'th' => 'การลบผู้เช่าจะลบบริษัท พนักงาน ตำแหน่ง การลา และการทำงานล่วงเวลาทั้งหมด ไม่สามารถยกเลิกได้ ดำเนินการต่อ?'],
+    'sysadmin.tenants.confirm_delete' => ['en' => 'Deleting a tenant cascades to ALL its companies and related data. This cannot be undone. Continue?', 'th' => 'การลบผู้เช่าจะลบบริษัทและข้อมูลที่เกี่ยวข้องทั้งหมด ไม่สามารถยกเลิกได้ ดำเนินการต่อ?'],
 
     // ---- tenant admin users ----
     'sysadmin.tenant_admin_users.title'     => ['en' => 'Tenant Admin Users', 'th' => 'ผู้ใช้ผู้ดูแลผู้เช่า'],
