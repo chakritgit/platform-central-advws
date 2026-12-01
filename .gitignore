@@ -1,0 +1,21 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+.vscode/
+app/credentials/
+secrets.php
+
+# Dependencies & build artifacts
+node_modules/
+vendor/
+
+# Runtime state
+cache/
+
+# Scan reports
+resource/CREDENTIAL-SCAN-REPORT.md
+resource/trivy-scan-volt.md
+
+# Shell redirect artifacts
+nul

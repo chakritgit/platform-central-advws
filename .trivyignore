@@ -1,0 +1,7 @@
+# Justified exceptions
+#
+# AVD-DS-0002 (Image user should not be 'root'):
+# The php-fpm master process must run as root to spawn www-data workers,
+# and start.sh performs root-only setup (chown, timezone, optional dev-mode sshd).
+# sshd is only started when ENV_MODE=development; production images run php-fpm only.
+AVD-DS-0002

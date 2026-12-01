@@ -1,0 +1,21 @@
+# VCS / IDE
+.git
+.gitignore
+.vscode
+.idea
+
+# Secrets — never bake into the image
+.env
+.env.*
+app/credentials
+secrets.php
+
+# Local state / artifacts
+cache
+vendor
+node_modules
+composer.phar
+
+# Scan reports & internal docs (not needed at runtime)
+*.md
+resource/*.md

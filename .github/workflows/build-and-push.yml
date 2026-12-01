@@ -1,0 +1,199 @@
+name: Build and Push to cr.advws.com
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: build-and-push
+  cancel-in-progress: false
+
+env:
+  # "0" = report only (job keeps going), "1" = block the push when findings exist
+  SCAN_EXIT_CODE: "0"
+  SCAN_SEVERITY: CRITICAL,HIGH
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      # ---- [NEW] 0. Free runner disk (Trivy DB + Java DB + loaded image need several GB) -
+      - name: Free disk space on runner
+        run: |
+          echo "Before:"; df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          docker image prune -af >/dev/null
+          echo "After:"; df -h /
+
+      # ---- [NEW] 1. Scan source code before building --------------------------------
+      #  vuln      : CVEs in lockfiles (package-lock.json, composer.lock, ...)
+      #  secret    : hard-coded keys/tokens in the current files (not git history)
+      #  misconfig : Dockerfile / K8s YAML best-practice checks
+      - name: Trivy - scan source code
+        id: trivy_fs
+        # Report-only phase: a scanner crash must not block the deploy
+        continue-on-error: ${{ env.SCAN_EXIT_CODE == '0' }}
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: ${{ env.SCAN_SEVERITY }}
+          ignore-unfixed: true
+          skip-dirs: node_modules,vendor
+          format: json
+          output: trivy-fs.json
+          exit-code: ${{ env.SCAN_EXIT_CODE }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to Custom Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ secrets.REGISTRY_URL }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+
+      - name: Compute image tag
+        run: echo "IMAGE_TAG=${GITHUB_SHA::8}" >> "$GITHUB_ENV"
+
+      # ---- [CHANGED] 2. Build only — load into the runner's Docker, do NOT push yet ---
+      - name: Build Docker image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: false
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          tags: |
+            ${{ secrets.REGISTRY_URL }}/platform-central-advws:latest
+            ${{ secrets.REGISTRY_URL }}/platform-central-advws:${{ env.IMAGE_TAG }}
+
+      # ---- [NEW] 3. Scan the built image (base image + OS packages + deps + secrets) -
+      - name: Trivy - scan image
+        id: trivy_image
+        continue-on-error: ${{ env.SCAN_EXIT_CODE == '0' }}
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ secrets.REGISTRY_URL }}/platform-central-advws:${{ env.IMAGE_TAG }}
+          scanners: vuln,secret
+          severity: ${{ env.SCAN_SEVERITY }}
+          ignore-unfixed: true
+          format: json
+          output: trivy-image.json
+          exit-code: ${{ env.SCAN_EXIT_CODE }}
+
+      # ---- [NEW] Render both reports into the job Summary page -------------------------
+      - name: Trivy - job summary
+        if: always()
+        env:
+          FS_OUTCOME: ${{ steps.trivy_fs.outcome }}
+          IMG_OUTCOME: ${{ steps.trivy_image.outcome }}
+          IMAGE_LABEL: platform-central-advws:${{ env.IMAGE_TAG }}
+          MAX_ROWS: "50"
+        run: |
+          S="$GITHUB_STEP_SUMMARY"
+          JQLIB='
+            def esc: tostring | gsub("[\r\n]+"; " ") | gsub("\\|"; "\\|");
+            def sevrank: {"CRITICAL":0,"HIGH":1,"MEDIUM":2,"LOW":3}[.] // 4;
+            def icon: {"CRITICAL":"🔴","HIGH":"🟠","MEDIUM":"🟡","LOW":"🔵"}[.] // "⚪";
+            def vulns:  [.Results[]? | .Target as $t | .Vulnerabilities[]? | . + {T: $t}];
+            def secrets: [.Results[]? | .Target as $t | .Secrets[]? | . + {T: $t}];
+            def misconf: [.Results[]? | .Target as $t | .Misconfigurations[]? | select(.Status == "FAIL") | . + {T: $t}];
+          '
+          valid() { [ -s "$1" ] && jq -e . "$1" >/dev/null 2>&1; }
+
+          count() {  # count <file> <crit|high|secret|misconf>
+            valid "$1" || { echo "-"; return; }
+            case "$2" in
+              crit)    jq "$JQLIB"' vulns | map(select(.Severity == "CRITICAL")) | length' "$1" ;;
+              high)    jq "$JQLIB"' vulns | map(select(.Severity == "HIGH")) | length' "$1" ;;
+              secret)  jq "$JQLIB"' secrets | length' "$1" ;;
+              misconf) jq "$JQLIB"' misconf | length' "$1" ;;
+            esac
+          }
+
+          status() {  # status <file> <outcome>
+            if ! valid "$1"; then echo "❌ Scan error (see log)"; return; fi
+            total=$(jq "$JQLIB"' (vulns | length) + (secrets | length) + (misconf | length)' "$1")
+            if [ "$2" = "failure" ]; then echo "⛔ Blocked"
+            elif [ "$total" -eq 0 ]; then echo "✅ Clean"
+            else echo "⚠️ Findings"; fi
+          }
+
+          details() {  # details <file> <title>
+            valid "$1" || return 0
+            nv=$(jq "$JQLIB"' vulns | length' "$1")
+            if [ "$nv" -gt 0 ]; then
+              echo "<details><summary><b>$2 — vulnerabilities ($nv)</b></summary>"; echo
+              echo "| Sev | CVE | Package | Installed | Fixed | Target |"
+              echo "|---|---|---|---|---|---|"
+              jq -r --argjson max "$MAX_ROWS" "$JQLIB"'
+                vulns | sort_by((.Severity | sevrank), .VulnerabilityID) | .[:$max][]
+                | "| \(.Severity | icon) \(.Severity) | [\(.VulnerabilityID)](\(.PrimaryURL // "#")) | \(.PkgName | esc) | \(.InstalledVersion | esc) | \(.FixedVersion // "-" | esc) | \(.T | esc) |"' "$1"
+              [ "$nv" -gt "$MAX_ROWS" ] && echo && echo "_…and $((nv - MAX_ROWS)) more — see the trivy-reports artifact_"
+              echo; echo "</details>"; echo
+            fi
+            ns=$(jq "$JQLIB"' secrets | length' "$1")
+            if [ "$ns" -gt 0 ]; then
+              echo "<details open><summary><b>$2 — secrets ($ns)</b></summary>"; echo
+              echo "| Sev | Rule | File | Line |"
+              echo "|---|---|---|---|"
+              jq -r "$JQLIB"' secrets[] | "| \(.Severity | icon) \(.Severity) | \(.Title // .RuleID | esc) | `\(.T | esc)` | \(.StartLine // "-") |"' "$1"
+              echo; echo "</details>"; echo
+            fi
+            nm=$(jq "$JQLIB"' misconf | length' "$1")
+            if [ "$nm" -gt 0 ]; then
+              echo "<details><summary><b>$2 — misconfigurations ($nm)</b></summary>"; echo
+              echo "| Sev | ID | File | Title |"
+              echo "|---|---|---|---|"
+              jq -r --argjson max "$MAX_ROWS" "$JQLIB"'
+                misconf | sort_by(.Severity | sevrank) | .[:$max][]
+                | "| \(.Severity | icon) \(.Severity) | [\(.ID // .AVDID)](\(.PrimaryURL // "#")) | `\(.T | esc)` | \(.Title | esc) |"' "$1"
+              echo; echo "</details>"; echo
+            fi
+          }
+
+          {
+            echo "## 🛡️ Trivy scan — \`$IMAGE_LABEL\`"
+            echo
+            echo "Severity filter: \`$SCAN_SEVERITY\` (fixable only) · Mode: $([ "$SCAN_EXIT_CODE" = "1" ] && echo "**blocking**" || echo "report only")"
+            echo
+            echo "| Scan | Status | 🔴 Critical | 🟠 High | 🔑 Secrets | ⚙️ Misconfig |"
+            echo "|---|---|---|---|---|---|"
+            echo "| Source code | $(status trivy-fs.json "$FS_OUTCOME") | $(count trivy-fs.json crit) | $(count trivy-fs.json high) | $(count trivy-fs.json secret) | $(count trivy-fs.json misconf) |"
+            echo "| Image | $(status trivy-image.json "$IMG_OUTCOME") | $(count trivy-image.json crit) | $(count trivy-image.json high) | $(count trivy-image.json secret) | - |"
+            echo
+            details trivy-image.json "Image"
+            details trivy-fs.json "Source code"
+          } >> "$S"
+
+      - name: Upload Trivy reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-reports
+          path: |
+            trivy-fs.json
+            trivy-image.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+      # ---- [NEW] 4. Push the exact image that was scanned ------------------------------
+      #  Runs only if every step above succeeded (when SCAN_EXIT_CODE is "1",
+      #  a finding fails the scan step and this step is skipped).
+      - name: Push Docker image
+        env:
+          REGISTRY_URL: ${{ secrets.REGISTRY_URL }}
+        run: |
+          docker push "$REGISTRY_URL/platform-central-advws:${IMAGE_TAG}"
+          docker push "$REGISTRY_URL/platform-central-advws:latest"
