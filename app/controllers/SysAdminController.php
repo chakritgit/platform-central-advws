@@ -126,6 +126,16 @@ class SysAdminController extends Controller
         $this->view->pick('sysadmin/dashboard');
     }
 
+    /**
+     * Module diagram page — renders the Mermaid architecture docs
+     * (resource/mdArchitect/12-SysAdmin-Module.md) in the portal.
+     */
+    public function diagramAction()
+    {
+        $this->view->setVar('title', $this->locale->t('sysadmin.diagram.title'));
+        $this->view->pick('sysadmin/diagram');
+    }
+
     // =========================================================
     // Tenant registry — screens
     // =========================================================
