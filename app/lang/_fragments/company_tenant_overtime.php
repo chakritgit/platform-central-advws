@@ -18,6 +18,21 @@ return [
     'company.list.add'             => ['en' => 'Add Company', 'th' => 'เพิ่มบริษัท'],
     'company.list.confirm_delete'  => ['en' => 'Are you sure you want to delete this company?', 'th' => 'คุณแน่ใจหรือไม่ว่าต้องการลบบริษัทนี้?'],
 
+    // ---- tenant list (dashboard/tenants.volt) ----
+    'nav.tenants'                      => ['en' => 'Tenants', 'th' => 'ผู้เช่า'],
+    'tenant.list.title'                => ['en' => 'Tenants', 'th' => 'ผู้เช่า'],
+    'tenant.list.subtitle'             => ['en' => 'View and manage platform tenants.', 'th' => 'ดูและจัดการผู้เช่าของแพลตฟอร์ม'],
+    'tenant.list.new'                  => ['en' => 'New Tenant', 'th' => 'ผู้เช่าใหม่'],
+    'tenant.list.add'                  => ['en' => 'Add Tenant', 'th' => 'เพิ่มผู้เช่า'],
+    'tenant.list.search_placeholder'   => ['en' => 'Search tenants...', 'th' => 'ค้นหาผู้เช่า...'],
+    'tenant.list.no_tenants'           => ['en' => 'No tenants yet', 'th' => 'ยังไม่มีผู้เช่า'],
+    'tenant.list.no_tenants_hint'      => ['en' => 'Get started by adding your first tenant.', 'th' => 'เริ่มต้นโดยเพิ่มผู้เช่ารายแรกของคุณ'],
+    'tenant.list.plan'                 => ['en' => 'Plan', 'th' => 'แผน'],
+    'tenant.list.companies'            => ['en' => 'Companies', 'th' => 'บริษัท'],
+    'tenant.list.users'                => ['en' => 'Users', 'th' => 'ผู้ใช้'],
+    'tenant.list.systems'              => ['en' => 'Linked Systems', 'th' => 'ระบบที่เชื่อม'],
+    'tenant.list.manage'               => ['en' => 'Manage', 'th' => 'จัดการ'],
+
     // ---- company status ----
     'company.status.suspended'     => ['en' => 'Suspended', 'th' => 'ถูกระงับ'],
 

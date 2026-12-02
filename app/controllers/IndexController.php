@@ -8,6 +8,7 @@ use Phalcon\Db\Enum as DbEnum;
 class IndexController extends Controller
 {
     use HasLocale;
+    use SendsNginx404;
 
     /**
      * @var HttpResponse
@@ -53,7 +54,7 @@ class IndexController extends Controller
 
         if (!$user) {
             if ($this->dispatcher->getActionName() !== 'index') {
-                $this->response->redirect($this->config['loginPath']);
+                $this->response->redirect('/sso/login');
                 return;
             }
         }
@@ -86,9 +87,8 @@ class IndexController extends Controller
 
     public function indexAction()
     {
-        if ($this->dispatcher->getControllerName() !== 'index' && $this->dispatcher->getActionName() !== 'index') {
-            return $this->redirectToDefaultTenant();
-        }
+        // The landing page is shut down — respond like a bare nginx server.
+        return $this->nginxNotFound();
     }
 
     public function legacyRedirectAction()
@@ -149,7 +149,7 @@ class IndexController extends Controller
     {
         $user = $this->session->get('auth');
         if (!$user) {
-            return $this->response->redirect($this->config['loginPath']);
+            return $this->response->redirect('/sso/login');
         }
 
         $basePath = trim(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) ?: '/', '/');
@@ -264,8 +264,17 @@ class IndexController extends Controller
         return ($user['role'] ?? '') === 'Super Admin';
     }
 
+    private function companiesDisabled(): \Phalcon\Http\Response
+    {
+        $this->view->disable();
+        $this->response->setStatusCode(404, 'Not Found');
+        $this->response->setContent('Not Found');
+        return $this->response;
+    }
+
     public function companiesAction()
     {
+        return $this->companiesDisabled();
         $this->setSidebarContext();
         $this->view->setVar('title', $this->locale->t('company.list.title'));
 
@@ -320,6 +329,7 @@ class IndexController extends Controller
 
     public function companiesCreateAction()
     {
+        return $this->companiesDisabled();
         $this->setSidebarContext();
 
         if (!$this->isSuperAdmin()) {
@@ -335,6 +345,7 @@ class IndexController extends Controller
 
     public function companiesEditAction()
     {
+        return $this->companiesDisabled();
         $this->setSidebarContext();
 
         if (!$this->isSuperAdmin()) {
@@ -390,6 +401,7 @@ class IndexController extends Controller
 
     public function companiesStoreAction()
     {
+        return $this->companiesDisabled();
         if (!$this->isSuperAdmin()) {
             $this->flashSession->error($this->locale->t('flash.super_admin_only_create'));
             return $this->response->redirect('/dashboard/companies');
@@ -445,6 +457,7 @@ class IndexController extends Controller
 
     public function companiesUpdateAction()
     {
+        return $this->companiesDisabled();
         if (!$this->isSuperAdmin()) {
             $this->flashSession->error($this->locale->t('flash.super_admin_only_update'));
             return $this->response->redirect('/dashboard/companies');
@@ -521,6 +534,7 @@ class IndexController extends Controller
 
     public function companiesDeleteAction()
     {
+        return $this->companiesDisabled();
         if (!$this->isSuperAdmin()) {
             $this->flashSession->error($this->locale->t('flash.super_admin_only_delete'));
             return $this->response->redirect('/dashboard/companies');
@@ -536,11 +550,54 @@ class IndexController extends Controller
         return $this->response->redirect('/dashboard/companies');
     }
 
+    /**
+     * Tenant list at /dashboard/tenants. Super Admins see every tenant;
+     * everyone else sees only tenants they are mapped to. Management
+     * actions deep-link into the /sysadmin portal (Super Admin only).
+     */
+    public function tenantsAction()
+    {
+        $this->setSidebarContext();
+        $this->view->setVar('title', $this->locale->t('tenant.list.title'));
+
+        $user = $this->session->get('auth');
+        $resolver = new TenantResolver($this->db);
+
+        if ($this->isSuperAdmin()) {
+            $tenants = $this->db->fetchAll(
+                "SELECT id, name, slug, status, plan, billing_email, created_at FROM tenants ORDER BY name ASC",
+                Phalcon\Db\Enum::FETCH_ASSOC
+            );
+        } else {
+            $tenants = $resolver->findTenantsForUser((int) $user['id'], false);
+        }
+
+        $tenantIds = array_column($tenants, 'id');
+        $tenantStats = [];
+        if (!empty($tenantIds)) {
+            $ph = implode(',', array_fill(0, count($tenantIds), '?'));
+            foreach ([
+                'companies' => "SELECT tenant_id AS t, COUNT(*) AS n FROM companies WHERE tenant_id IN ($ph) GROUP BY tenant_id",
+                'users'     => "SELECT tenant_id AS t, COUNT(*) AS n FROM tenant_user_map WHERE tenant_id IN ($ph) GROUP BY tenant_id",
+                'systems'   => "SELECT tenant_id AS t, COUNT(*) AS n FROM tenant_system_links WHERE tenant_id IN ($ph) AND sync_status != 'unlinked' GROUP BY tenant_id",
+            ] as $key => $sql) {
+                foreach ($this->db->fetchAll($sql, Phalcon\Db\Enum::FETCH_ASSOC, $tenantIds) as $row) {
+                    $tenantStats[(int) $row['t']][$key] = (int) $row['n'];
+                }
+            }
+        }
+
+        $this->view->setVar('tenants', $tenants);
+        $this->view->setVar('tenantStats', $tenantStats);
+        $this->view->setVar('isSuperAdmin', $this->isSuperAdmin());
+        $this->view->pick('dashboard/tenants');
+    }
+
     private function slugify(string $text): string
     {
         $text = preg_replace('/[^\pL\d]+/u', '-', $text);
         $text = iconv('UTF-8', 'ASCII//TRANSLIT', $text);
-        $text = preg_replace('/[^\w]+/', '-', $text);
+        $text = preg_replace('/[^a-zA-Z0-9]+/', '-', $text);
         $text = strtolower(trim($text, '-'));
         $text = preg_replace('/-+/', '-', $text);
         return $text;
@@ -616,9 +673,7 @@ class IndexController extends Controller
             ['id' => $auth['id']]
         );
 
-        $encryptedCurrent = LoginController::encryptPass($currentPassword);
-
-        if ($encryptedCurrent !== $user['password_hash']) {
+        if (!LoginController::verifyPass($currentPassword, $user['password_hash'])) {
             $this->flashSession->error($this->locale->t('flash.password_current_incorrect'));
             $this->response->redirect('/dashboard/profile');
             return;
@@ -718,7 +773,7 @@ class IndexController extends Controller
             if ($tenant && !empty($tenant['slug'])) {
                 $this->response->redirect('/' . $tenant['slug']);
             } else {
-                $this->response->redirect($this->config['loginPath']);
+                $this->response->redirect('/');
             }
         } else {
             $this->flashSession->error($this->locale->t('flash.password_update_failed'));

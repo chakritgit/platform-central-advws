@@ -1,6 +1,7 @@
 {
     "require": {
-        "phalcon/zephir": "dev-development"
+        "phalcon/zephir": "dev-development",
+        "jumbojett/openid-connect-php": "^1.0"
     },
     "require-dev": {
         "phalcon/ide-stubs": "^5.14"

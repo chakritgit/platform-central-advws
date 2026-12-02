@@ -49,7 +49,9 @@ CREATE TABLE `admin_users` (
   `id` int(11) NOT NULL,
   `name` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
   `email` varchar(255) NOT NULL,
-  `password_hash` varchar(255) NOT NULL,
+  `password_hash` varchar(255) DEFAULT NULL,
+  `auth_provider` varchar(20) NOT NULL DEFAULT 'local',
+  `sso_subject` varchar(64) DEFAULT NULL,
   `role` enum('Super Admin','Admin','Member','') NOT NULL DEFAULT 'Admin',
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
   `last_login_at` datetime DEFAULT NULL,
@@ -206,6 +208,7 @@ CREATE TABLE `notification_templates` (
 
 CREATE TABLE `tenants` (
   `id` int(11) NOT NULL,
+  `public_id` char(36) NOT NULL,
   `name` varchar(255) NOT NULL,
   `slug` varchar(255) NOT NULL,
   `status` enum('active','suspended') NOT NULL DEFAULT 'active',
@@ -242,6 +245,10 @@ CREATE TABLE `tenant_system_links` (
   `system` varchar(50) NOT NULL,
   `remote_public_id` char(36) NOT NULL,
   `remote_name` varchar(255) DEFAULT NULL,
+  `sync_status` enum('pending','synced','failed','unlinked') NOT NULL DEFAULT 'pending',
+  `remote_updated_at` datetime DEFAULT NULL,
+  `last_synced_at` datetime DEFAULT NULL,
+  `last_error` varchar(500) DEFAULT NULL,
   `created_at` timestamp NULL DEFAULT current_timestamp(),
   `updated_at` timestamp NULL DEFAULT current_timestamp() ON UPDATE current_timestamp()
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -327,6 +334,7 @@ ALTER TABLE `activity_logs`
 --
 ALTER TABLE `admin_users`
   ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `uk_admin_users_sso_subject` (`sso_subject`),
   ADD UNIQUE KEY `email` (`email`);
 
 --
@@ -395,7 +403,8 @@ ALTER TABLE `notification_templates`
 --
 ALTER TABLE `tenants`
   ADD PRIMARY KEY (`id`),
-  ADD UNIQUE KEY `uk_tenants_slug` (`slug`);
+  ADD UNIQUE KEY `uk_tenants_slug` (`slug`),
+  ADD UNIQUE KEY `uk_tenants_public_id` (`public_id`);
 
 --
 -- Indexes for table `tenant_languages`
@@ -413,7 +422,8 @@ ALTER TABLE `tenant_system_links`
   ADD UNIQUE KEY `uq_system_remote` (`system`,`remote_public_id`),
   ADD UNIQUE KEY `uq_tsl_public_id` (`public_id`),
   ADD UNIQUE KEY `uq_tsl_tenant_system` (`tenant_id`,`system`),
-  ADD UNIQUE KEY `uq_tsl_system_remote` (`system`,`remote_public_id`);
+  ADD UNIQUE KEY `uq_tsl_system_remote` (`system`,`remote_public_id`),
+  ADD KEY `idx_tsl_sync` (`sync_status`,`system`);
 
 --
 -- Indexes for table `tenant_user_map`

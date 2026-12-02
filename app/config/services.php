@@ -430,6 +430,13 @@ $di->setShared('emailService', function () {
     return $emailService;
 });
 
+/**
+ * Tenant Sync Service — direct-write provisioning to satellite databases
+ */
+$di->setShared('tenantSyncService', function () {
+    return new TenantSyncService();
+});
+
 if (!function_exists('format_minutes')) {
     function format_minutes($totalMinutes)
     {

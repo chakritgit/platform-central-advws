@@ -12,6 +12,7 @@ class Tenants extends Model
     public const STATUS_SUSPENDED = 'suspended';
 
     public ?int $id = null;
+    public ?string $public_id = null;
     public string $name;
     public string $slug;
     public string $status = self::STATUS_ACTIVE;
@@ -29,6 +30,10 @@ class Tenants extends Model
 
         $this->hasMany('id', TenantUserMap::class, 'tenant_id', [
             'alias' => 'userMaps',
+        ]);
+
+        $this->hasMany('id', TenantSystemLinks::class, 'tenant_id', [
+            'alias' => 'systemLinks',
         ]);
     }
 

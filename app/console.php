@@ -60,6 +60,10 @@ $di->setShared('emailService', function () {
     return new EmailService($this);
 });
 
+$di->setShared('tenantSyncService', function () {
+    return new TenantSyncService();
+});
+
 
 // Register the application
 $console = new Console($di);

@@ -47,17 +47,27 @@
                 </div>
             </form>
 
+            {% if keycloakEnabled is defined and keycloakEnabled %}
             <!-- Divider -->
-            <!-- <div class="mt-6">
+            <div class="mt-6">
                 <div class="relative">
                     <div class="absolute inset-0 flex items-center">
                         <div class="w-full border-t border-gray-300"></div>
                     </div>
                     <div class="relative flex justify-center text-sm">
-                        <span class="px-2 bg-white text-gray-500 notosan">หรือ</span>
+                        <span class="px-2 bg-white text-gray-500 notosan">{{ t('auth.sso.or') }}</span>
                     </div>
                 </div>
-            </div> -->
+                <a href="/sso/login" tabindex="4"
+                    class="mt-4 w-full notosan cursor-pointer flex items-center justify-center gap-2 py-2 px-4 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 transition-colors">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
+                    </svg>
+                    {{ t('auth.sso.sign_in') }}
+                </a>
+            </div>
+            {% endif %}
 
             <!-- Google Sign In Button -->
             <!-- <div class="mt-6">

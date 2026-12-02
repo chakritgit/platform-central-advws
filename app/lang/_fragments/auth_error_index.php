@@ -9,6 +9,12 @@
 // Thai is the default UI language; English is the fallback.
 
 return [
+    // ---- SSO (Phase 3 — Keycloak OIDC login) ----
+    'auth.sso.or'       => ['en' => 'or', 'th' => 'หรือ'],
+    'auth.sso.sign_in'  => ['en' => 'Sign in with SSO', 'th' => 'เข้าสู่ระบบด้วย SSO'],
+    'auth.sso.failed'   => ['en' => 'SSO sign-in failed. Please try again or use your password.', 'th' => 'เข้าสู่ระบบด้วย SSO ล้มเหลว กรุณาลองใหม่หรือใช้รหัสผ่าน'],
+    'auth.sso.no_email' => ['en' => 'Your SSO account did not return an email address.', 'th' => 'บัญชี SSO ของคุณไม่ได้ส่งที่อยู่อีเมลกลับมา'],
+
     // ---- flash messages ----
     'flash.fix_errors' => ['en' => 'Please fix the following errors:', 'th' => 'กรุณาแก้ไขข้อผิดพลาดต่อไปนี้:'],
 

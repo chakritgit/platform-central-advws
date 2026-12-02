@@ -14,7 +14,7 @@ $router->setDefaults([
     'action' => 'index',
 ]);
 
-$tenantSlugPattern = '([a-zA-Z0-9\-]+)';
+$tenantSlugPattern = '([a-zA-Z0-9_-]+)';
 
 // =========================================================
 // Public / legacy / auth routes (no tenant slug required)
@@ -183,7 +183,8 @@ $router->addGet('/', [
 
 // Companies routes (global, no tenant slug required)
 // /dashboard redirects to the user's default tenant/company workspace.
-// Company administration remains available at /dashboard/companies.
+// /dashboard/companies* routes are retained but the actions return 404 —
+// company administration has been retired from the dashboard.
 $router->addGet('/dashboard', [
     'controller' => 'index',
     'action' => 'legacyRedirect'
@@ -211,6 +212,12 @@ $router->addPost('/dashboard/companies/update/{id:[0-9]+}', [
 $router->addPost('/dashboard/companies/delete/{id:[0-9]+}', [
     'controller' => 'index',
     'action' => 'companiesDelete'
+]);
+
+// Tenant administration — list view; management deep-links into /sysadmin.
+$router->addGet('/dashboard/tenants', [
+    'controller' => 'index',
+    'action' => 'tenants'
 ]);
 
 // Profile routes (global, no tenant slug required)
@@ -248,6 +255,136 @@ $router->addGet('/dashboard{params:.*}', [
 $router->addGet('/api{params:.*}', [
     'controller' => 'index',
     'action' => 'legacyRedirect'
+]);
+
+// System Admin portal (Super Admin only) — must be registered after the
+// catch-all legacy routes above so these specific paths win.
+
+// Dedicated System Admin login (separate from the app login at $loginPath)
+$router->addGet('/sysadmin/login', [
+    'controller' => 'sys-login',
+    'action' => 'index'
+]);
+$router->addPost('/sysadmin/login/authenticate', [
+    'controller' => 'sys-login',
+    'action' => 'authenticate'
+]);
+$router->addGet('/sysadmin/login/logout', [
+    'controller' => 'sys-login',
+    'action' => 'logout'
+]);
+// Language switching for the sysadmin login page (public)
+$router->addPost('/sysadmin/set-language', [
+    'controller' => 'sys-login',
+    'action' => 'setLanguage'
+]);
+// Language switching inside the sysadmin portal (requires sys_auth)
+$router->addPost('/sysadmin/portal/set-language', [
+    'controller' => 'sys-admin',
+    'action' => 'setLanguage'
+]);
+
+$router->addGet('/sysadmin', [
+    'controller' => 'sys-admin',
+    'action' => 'index'
+]);
+$router->addGet('/sysadmin/tenants', [
+    'controller' => 'sys-admin',
+    'action' => 'tenants'
+]);
+$router->addGet('/sysadmin/tenants/create', [
+    'controller' => 'sys-admin',
+    'action' => 'tenantsCreate'
+]);
+$router->addPost('/sysadmin/tenants/store', [
+    'controller' => 'sys-admin',
+    'action' => 'tenantsStore'
+]);
+$router->addGet('/sysadmin/tenants/edit/{id:[0-9]+}', [
+    'controller' => 'sys-admin',
+    'action' => 'tenantsEdit'
+]);
+$router->addPost('/sysadmin/tenants/update/{id:[0-9]+}', [
+    'controller' => 'sys-admin',
+    'action' => 'tenantsUpdate'
+]);
+$router->addPost('/sysadmin/tenants/delete/{id:[0-9]+}', [
+    'controller' => 'sys-admin',
+    'action' => 'tenantsDelete'
+]);
+$router->addPost('/sysadmin/tenants/{id:[0-9]+}/links/store', [
+    'controller' => 'sys-admin',
+    'action' => 'linksStore'
+]);
+$router->addPost('/sysadmin/tenants/{id:[0-9]+}/links/sync/{link_id:[0-9]+}', [
+    'controller' => 'sys-admin',
+    'action' => 'linksSync'
+]);
+$router->addPost('/sysadmin/tenants/{id:[0-9]+}/links/delete/{link_id:[0-9]+}', [
+    'controller' => 'sys-admin',
+    'action' => 'linksDelete'
+]);
+
+// Tenant admin users
+$router->addGet('/sysadmin/tenants/{id:[0-9]+}/users', [
+    'controller' => 'sys-admin',
+    'action' => 'tenantUsers'
+]);
+$router->addGet('/sysadmin/tenants/{id:[0-9]+}/users/create', [
+    'controller' => 'sys-admin',
+    'action' => 'tenantUsersCreate'
+]);
+$router->addPost('/sysadmin/tenants/{id:[0-9]+}/users/store', [
+    'controller' => 'sys-admin',
+    'action' => 'tenantUsersStore'
+]);
+$router->addGet('/sysadmin/tenants/{id:[0-9]+}/users/edit/{user_id:[0-9]+}', [
+    'controller' => 'sys-admin',
+    'action' => 'tenantUsersEdit'
+]);
+$router->addPost('/sysadmin/tenants/{id:[0-9]+}/users/update/{user_id:[0-9]+}', [
+    'controller' => 'sys-admin',
+    'action' => 'tenantUsersUpdate'
+]);
+$router->addPost('/sysadmin/tenants/{id:[0-9]+}/users/delete/{user_id:[0-9]+}', [
+    'controller' => 'sys-admin',
+    'action' => 'tenantUsersDelete'
+]);
+
+// Tenant registry JSON API (session auth, Super Admin only)
+$router->addGet('/api/tenants', [
+    'controller' => 'sys-admin',
+    'action' => 'apiTenants'
+]);
+$router->addGet('/api/tenants/{public_id:[a-zA-Z0-9\-]+}', [
+    'controller' => 'sys-admin',
+    'action' => 'apiTenantShow'
+]);
+$router->addPost('/api/tenants', [
+    'controller' => 'sys-admin',
+    'action' => 'apiTenantCreate'
+]);
+$router->addPut('/api/tenants/{public_id:[a-zA-Z0-9\-]+}', [
+    'controller' => 'sys-admin',
+    'action' => 'apiTenantUpdate'
+]);
+$router->addPatch('/api/tenants/{public_id:[a-zA-Z0-9\-]+}', [
+    'controller' => 'sys-admin',
+    'action' => 'apiTenantUpdate'
+]);
+$router->addDelete('/api/tenants/{public_id:[a-zA-Z0-9\-]+}', [
+    'controller' => 'sys-admin',
+    'action' => 'apiTenantDelete'
+]);
+
+// SSO routes (Phase 3 — Keycloak OIDC login)
+$router->addGet('/sso/login', [
+    'controller' => 'sso',
+    'action' => 'login'
+]);
+$router->addGet('/sso/callback', [
+    'controller' => 'sso',
+    'action' => 'callback'
 ]);
 
 // Auth routes (login / set-password / logout)

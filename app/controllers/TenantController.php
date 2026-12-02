@@ -52,8 +52,8 @@ class TenantController extends TenantBaseController
             return $this->response->redirect($target);
         }
 
-        // No accessible company — fall back to the global companies page
-        return $this->response->redirect('/dashboard/companies');
+        // No accessible company — fall back to the tenants list
+        return $this->response->redirect('/dashboard/tenants');
     }
 
     /**
@@ -75,7 +75,7 @@ class TenantController extends TenantBaseController
                 return $this->jsonResponse(false, $this->locale->t('flash.company_id_required'));
             }
             $this->flashSession->error($this->locale->t('flash.company_id_required'));
-            return $this->response->redirect($_SERVER['HTTP_REFERER'] ?? '/dashboard/companies');
+            return $this->response->redirect($_SERVER['HTTP_REFERER'] ?? '/dashboard/tenants');
         }
 
         $resolver = new TenantResolver($this->db);
@@ -86,7 +86,7 @@ class TenantController extends TenantBaseController
                 return $this->jsonResponse(false, $this->locale->t('flash.company_no_access'));
             }
             $this->flashSession->error($this->locale->t('flash.company_no_access'));
-            return $this->response->redirect($_SERVER['HTTP_REFERER'] ?? '/dashboard/companies');
+            return $this->response->redirect($_SERVER['HTTP_REFERER'] ?? '/dashboard/tenants');
         }
 
         $company = $this->db->fetchOne(
@@ -100,7 +100,7 @@ class TenantController extends TenantBaseController
                 return $this->jsonResponse(false, $this->locale->t('flash.company_not_found_tenant'));
             }
             $this->flashSession->error($this->locale->t('flash.company_not_found_tenant'));
-            return $this->response->redirect($_SERVER['HTTP_REFERER'] ?? '/dashboard/companies');
+            return $this->response->redirect($_SERVER['HTTP_REFERER'] ?? '/dashboard/tenants');
         }
 
         if (($company['status'] ?? '') !== 'active') {
@@ -108,7 +108,7 @@ class TenantController extends TenantBaseController
                 return $this->jsonResponse(false, $this->locale->t('flash.company_suspended_default'));
             }
             $this->flashSession->error($this->locale->t('flash.company_suspended_default'));
-            return $this->response->redirect($_SERVER['HTTP_REFERER'] ?? '/dashboard/companies');
+            return $this->response->redirect($_SERVER['HTTP_REFERER'] ?? '/dashboard/tenants');
         }
 
         $this->db->execute(
@@ -124,7 +124,7 @@ class TenantController extends TenantBaseController
         }
 
         $this->flashSession->success($this->locale->t('flash.default_company_set', ['name' => $company['name']]));
-        return $this->response->redirect($_SERVER['HTTP_REFERER'] ?? '/dashboard/companies');
+        return $this->response->redirect($_SERVER['HTTP_REFERER'] ?? '/dashboard/tenants');
     }
 
     /**

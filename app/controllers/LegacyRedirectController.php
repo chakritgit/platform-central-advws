@@ -30,7 +30,7 @@ class LegacyRedirectController extends Controller
     {
         $user = $this->session->get('auth');
         if (!$user) {
-            $this->response->redirect($this->config['loginPath']);
+            $this->response->redirect('/sso/login');
             return;
         }
 

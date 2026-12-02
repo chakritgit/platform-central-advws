@@ -65,7 +65,7 @@ return [
 
     // ---- tenant admin users ----
     'sysadmin.tenant_admin_users.title'     => ['en' => 'Tenant Admin Users', 'th' => 'ผู้ใช้ผู้ดูแลผู้เช่า'],
-    'sysadmin.tenant_admin_users.subtitle'  => ['en' => 'Managing admin users for: {name}', 'th' => 'จัดการผู้ใช้ผู้ดูแลสำหรับ: {name}'],
+    'sysadmin.tenant_admin_users.subtitle'  => ['en' => 'Managing admin users for: %name%', 'th' => 'จัดการผู้ใช้ผู้ดูแลสำหรับ: %name%'],
     'sysadmin.tenant_admin_users.new'       => ['en' => 'New Admin User', 'th' => 'เพิ่มผู้ใช้ผู้ดูแล'],
     'sysadmin.tenant_admin_users.new_label' => ['en' => 'New', 'th' => 'เพิ่ม'],
     'sysadmin.tenant_admin_users.edit.title' => ['en' => 'Edit Tenant Admin User', 'th' => 'แก้ไขผู้ใช้ผู้ดูแลผู้เช่า'],
@@ -122,6 +122,7 @@ return [
     // ---- flash messages ----
     'sysadmin.flash.tenant_name_required'    => ['en' => 'Tenant name is required.', 'th' => 'กรุณาระบุชื่อผู้เช่า'],
     'sysadmin.flash.tenant_slug_duplicate'   => ['en' => 'A tenant with this slug already exists.', 'th' => 'ผู้เช่าที่มีสลักนี้มีอยู่แล้ว'],
+    'sysadmin.flash.tenant_slug_invalid'     => ['en' => 'Slug may only contain letters, numbers, hyphens, and underscores.', 'th' => 'สลักใช้ได้เฉพาะตัวอักษร ตัวเลข ขีดกลาง และขีดล่างเท่านั้น'],
     'sysadmin.flash.tenant_not_found'        => ['en' => 'Tenant not found.', 'th' => 'ไม่พบผู้เช่า'],
     'sysadmin.flash.tenant_created'          => ['en' => 'Tenant created successfully.', 'th' => 'สร้างผู้เช่าเรียบร้อยแล้ว'],
     'sysadmin.flash.tenant_updated'          => ['en' => 'Tenant updated successfully.', 'th' => 'อัปเดตผู้เช่าเรียบร้อยแล้ว'],
@@ -136,4 +137,47 @@ return [
     'sysadmin.flash.admin_user_deleted'      => ['en' => 'Tenant admin user removed from this tenant.', 'th' => 'ลบผู้ใช้ผู้ดูแลผู้เช่าออกจากผู้เช่านี้แล้ว'],
     'sysadmin.flash.admin_user_email_failed' => ['en' => 'User created, but the invitation email could not be queued.', 'th' => 'สร้างผู้ใช้แล้ว แต่ไม่สามารถส่งอีเมลคำเชิญได้'],
     'sysadmin.flash.admin_user_email_template_missing' => ['en' => 'User created, but the invitation email template was not found.', 'th' => 'สร้างผู้ใช้แล้ว แต่ไม่พบเทมเพลตอีเมลคำเชิญ'],
+
+    // ---- tenant registry extras (Phase 1) ----
+    'sysadmin.nav.back_to_app'           => ['en' => 'Back to App', 'th' => 'กลับไปที่แอป'],
+    'sysadmin.tenants.public_id'         => ['en' => 'Public ID', 'th' => 'รหัสสาธารณะ'],
+    'sysadmin.tenants.public_id_hint'    => ['en' => 'Stable cross-system UUID used to link this tenant to satellite systems.', 'th' => 'UUID คงที่ใช้เชื่อมผู้เช่านี้กับระบบภายนอก'],
+    'sysadmin.tenants.links'             => ['en' => 'Links', 'th' => 'การเชื่อม'],
+    'sysadmin.system_logs.created_at'    => ['en' => 'Created At', 'th' => 'เวลาที่สร้าง'],
+
+    // ---- satellite system links ----
+    'sysadmin.links.title'                        => ['en' => 'Satellite System Links', 'th' => 'การเชื่อมระบบภายนอก'],
+    'sysadmin.links.subtitle'                     => ['en' => 'One link per satellite system. remote_public_id is the tenant UUID in that system.', 'th' => 'หนึ่งการเชื่อมต่อระบบ โดย remote_public_id คือ UUID ของผู้เช่าในระบบนั้น'],
+    'sysadmin.links.system'                       => ['en' => 'System', 'th' => 'ระบบ'],
+    'sysadmin.links.remote_public_id'             => ['en' => 'Remote Public ID', 'th' => 'รหัสสาธารณะระบบปลายทาง'],
+    'sysadmin.links.remote_public_id_placeholder' => ['en' => 'e.g. 8f14e45f-ceea-467a-9da0-a9f1a40e9445', 'th' => 'เช่น 8f14e45f-ceea-467a-9da0-a9f1a40e9445'],
+    'sysadmin.links.remote_name'                  => ['en' => 'Remote Name', 'th' => 'ชื่อในระบบปลายทาง'],
+    'sysadmin.links.remote_name_placeholder'      => ['en' => 'Optional display name', 'th' => 'ชื่อที่แสดง (ไม่บังคับ)'],
+    'sysadmin.links.sync_status'                  => ['en' => 'Sync Status', 'th' => 'สถานะการซิงก์'],
+    'sysadmin.links.last_synced_at'               => ['en' => 'Last Synced', 'th' => 'ซิงก์ล่าสุด'],
+    'sysadmin.links.status_pending'               => ['en' => 'Pending', 'th' => 'รอดำเนินการ'],
+    'sysadmin.links.status_synced'                => ['en' => 'Synced', 'th' => 'ซิงก์แล้ว'],
+    'sysadmin.links.status_failed'                => ['en' => 'Failed', 'th' => 'ล้มเหลว'],
+    'sysadmin.links.status_unlinked'              => ['en' => 'Unlinked', 'th' => 'ยกเลิกการเชื่อม'],
+    'sysadmin.links.add'                          => ['en' => 'Link System', 'th' => 'เชื่อมระบบ'],
+    'sysadmin.links.no_links'                     => ['en' => 'No system links yet.', 'th' => 'ยังไม่มีการเชื่อมระบบ'],
+    'sysadmin.links.all_linked'                   => ['en' => 'All satellite systems are already linked.', 'th' => 'เชื่อมทุกระบบแล้ว'],
+    'sysadmin.links.confirm_delete'               => ['en' => 'Remove this system link?', 'th' => 'ลบการเชื่อมระบบนี้?'],
+
+    'sysadmin.flash.link_invalid_system'      => ['en' => 'Unknown system selected.', 'th' => 'ระบบที่เลือกไม่ถูกต้อง'],
+    'sysadmin.flash.link_remote_in_use'       => ['en' => 'That remote public ID is already linked to another tenant.', 'th' => 'รหัสสาธารณะระบบปลายทางนี้ถูกเชื่อมกับผู้เช่ารายอื่นแล้ว'],
+    'sysadmin.flash.link_remote_id_required'  => ['en' => 'Remote public ID is required (max 36 chars).', 'th' => 'ต้องระบุรหัสสาธารณะระบบปลายทาง (ไม่เกิน 36 ตัวอักษร)'],
+    'sysadmin.flash.link_saved'               => ['en' => 'System link saved.', 'th' => 'บันทึกการเชื่อมระบบแล้ว'],
+    'sysadmin.flash.link_deleted'             => ['en' => 'System link removed.', 'th' => 'ลบการเชื่อมระบบแล้ว'],
+    'sysadmin.flash.link_not_found'           => ['en' => 'System link not found.', 'th' => 'ไม่พบการเชื่อมระบบ'],
+    'sysadmin.flash.link_synced'              => ['en' => 'Tenant synced to %system%.', 'th' => 'ซิงก์ผู้เช่าไปยัง %system% แล้ว'],
+    'sysadmin.flash.link_sync_failed'         => ['en' => 'Link saved, but sync failed: %error%', 'th' => 'บันทึกการเชื่อมแล้ว แต่ซิงก์ล้มเหลว: %error%'],
+    'sysadmin.flash.links_resync_failed'      => ['en' => 'Tenant saved, but %n% link(s) failed to re-sync.', 'th' => 'บันทึกผู้เช่าแล้ว แต่ซิงก์การเชื่อมล้มเหลว %n% รายการ'],
+    'sysadmin.links.sync_now'                 => ['en' => 'Sync now', 'th' => 'ซิงก์ตอนนี้'],
+
+    // ---- tenant admin users extras (Phase 1) ----
+    'sysadmin.tenant_admin_users.back'               => ['en' => 'Back to Users', 'th' => 'กลับไปที่ผู้ใช้'],
+    'sysadmin.tenant_admin_users.role_tenant_admin'  => ['en' => 'Tenant Admin', 'th' => 'ผู้ดูแลผู้เช่า'],
+    'sysadmin.tenant_admin_users.role_tenant_member' => ['en' => 'Tenant Member', 'th' => 'สมาชิกผู้เช่า'],
+    'sysadmin.tenants.manage_users'                  => ['en' => 'Manage Users', 'th' => 'จัดการผู้ใช้'],
 ];

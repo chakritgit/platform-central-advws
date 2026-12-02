@@ -169,7 +169,7 @@
                         <p class="font-semibold text-slate-900">{{ user.full_name }}</p>
                     </div>
                     {% else %}
-                    <a href="/login"
+                    <a href="/sso/login"
                         class="text-base font-medium text-slate-600 hover:text-blue-600 transition">Login</a>
                     {% endif %}
                 </div>

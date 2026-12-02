@@ -147,7 +147,7 @@
             <div class="flex items-center justify-left h-20 px-4 border-b border-slate-200">
                 <img src="/img/logo.png" alt="HR Logo" class="h-10">
                 <div class="w-px h-6 bg-slate-200"></div>
-                <a href="/{{ currentTenantSlug }}/{{ navCompanySlug }}/dashboard" class="text-xl ml-2 font-bold text-slate-900 notosan">
+                <a href="/{{ currentTenantSlug }}/{{ navCompanySlug }}/dashboard" class="text-md ml-2 font-bold text-slate-900 notosan">
                     <p>{{config.appName}}</p>
                 </a>
                 <div class="flex items-center gap-2">
@@ -172,9 +172,9 @@
                         </a>
                     </li>
                     <li>
-                        <a href="/dashboard/companies" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-700 rounded-lg hover:bg-slate-100 notosan">
-                            <i class="fas fa-building w-5 text-center text-slate-500"></i>
-                            {{ t('nav.companies') }}
+                        <a href="/dashboard/tenants" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-700 rounded-lg hover:bg-slate-100 notosan">
+                            <i class="fas fa-layer-group w-5 text-center text-slate-500"></i>
+                            {{ t('nav.tenants') }}
                         </a>
                     </li>
 
@@ -191,6 +191,12 @@
                         <a href="/{{ currentTenantSlug ? currentTenantSlug ~ '/' : '' }}{{ navCompanySlug ? navCompanySlug ~ '/' : '' }}dashboard/help-center" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-700 rounded-lg hover:bg-slate-100 notosan">
                             <i class="fas fa-circle-question w-5 text-center text-slate-500"></i>
                             {{ t('nav.help_center') }}
+                        </a>
+                    </li>
+                    <li>
+                        <a href="/sysadmin" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-700 rounded-lg hover:bg-slate-100 notosan">
+                            <i class="fas fa-shield-halved w-5 text-center text-slate-500"></i>
+                            {{ t('sysadmin.nav.title') }}
                         </a>
                     </li>
                     {% endif %}
@@ -291,11 +297,6 @@
                                 <div class="w-px h-6 bg-slate-200"></div>
                             </div>
                             <div class="absolute right-0 w-72 bg-white rounded-md shadow-lg py-1 z-10 hidden group-hover:block">
-                                {% if currentCompany is empty %}
-                                <a href="/dashboard/companies" class="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-100 border-b border-slate-100">
-                                    <i class="fas fa-th-list mr-2 text-slate-400"></i> {{ t('header.all_companies') }}
-                                </a>
-                                {% endif %}
                                 {% for company in userCompanies %}
                                 {% set isDefault = defaultCompanyId is defined and defaultCompanyId is not null and defaultCompanyId == company['id'] %}
                                 <div class="flex items-center justify-between hover:bg-slate-100">
@@ -343,11 +344,11 @@
                                 </div>
                             </div>
                             {% else %}
-                            <a href="{{ config.loginPath }}?returnUrl={{ base64_encode(request.getScheme() ~ '://' ~ request.getServerName() ~ request.getURI()) }}"
+                            <a href="/sso/login?returnUrl={{ base64_encode(request.getScheme() ~ '://' ~ request.getServerName() ~ request.getURI()) }}"
                                 class="text-base font-medium text-slate-600 hover:text-blue-600 transition">{{ t('header.login') }}</a>
                             {% endif %}
                         {% else %}
-                        <a href="{{ config.loginPath }}?returnUrl={{ base64_encode(request.getScheme() ~ '://' ~ request.getServerName() ~ request.getURI()) }}"
+                        <a href="/sso/login?returnUrl={{ base64_encode(request.getScheme() ~ '://' ~ request.getServerName() ~ request.getURI()) }}"
                             class="text-base font-medium text-slate-600 hover:text-blue-600 transition">{{ t('header.login') }}</a>
                         {% endif %}
                     </div>

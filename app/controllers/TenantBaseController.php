@@ -35,18 +35,18 @@ class TenantBaseController extends Controller
     {
         // Defense-in-depth: if a login-path URI ever reaches this controller
         // (e.g. a tenant slug collides with the login path), redirect to the
-        // login controller instead of running the tenant action with null
+        // landing page instead of running the tenant action with null
         // context. The routing in router.php already sends login paths to
         // LoginController, but this guards against misconfiguration.
         $uriPath = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) ?: '/';
         if (in_array($uriPath, [$this->config['loginPath'], $this->config['loginPath'].'/authenticate', $this->config['loginPath'].'/logout'], true)) {
-            $this->response->redirect($this->config['loginPath'])->send();
+            $this->response->redirect('/')->send();
             exit;
         }
 
         $user = $this->session->get('auth');
         if (!$user) {
-            $this->response->redirect('/')->send();
+            $this->response->redirect('/sso/login')->send();
             exit;
         }
         $this->view->setVar('user', (object) $user);

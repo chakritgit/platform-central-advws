@@ -29,7 +29,7 @@ return new \Phalcon\Config\Config([
     ],
     
     // App Name
-    'appName' => 'Platform Central',
+    'appName' => 'PCentral',
     'appPublicName' => 'Platform Central',
     'appDescription' => 'Platform Central',
     
@@ -46,6 +46,37 @@ return new \Phalcon\Config\Config([
     'smtp2go' => [
         'api_key' => getenv('SMTP2GO_API_KEY') ?: '',
         'sender' => getenv('SMTP2GO_SENDER') ?: 'HR ADVWS <hr@advws.com>',
+    ],
+
+    // Satellite databases for direct-write tenant sync (Phase 1).
+    // Defaults to the same server/credentials as the central database —
+    // override SATELLITE_DB_* when satellites live elsewhere. Per-system
+    // database names map `tenant_system_links.system` to a remote schema;
+    // an empty name means that system is not provisioned yet.
+    'satellite_db' => [
+        'host'      => getenv('SATELLITE_DB_HOST') ?: (getenv('DB_HOST') ?: 'localhost'),
+        'username'  => getenv('SATELLITE_DB_USERNAME') ?: (getenv('DB_USERNAME') ?: 'platform-central'),
+        'password'  => getenv('SATELLITE_DB_PASSWORD') !== false ? getenv('SATELLITE_DB_PASSWORD') : (getenv('DB_PASSWORD') ?: ''),
+        'charset'   => 'utf8',
+        'databases' => [
+            'adc'         => getenv('SATELLITE_ADC_DB') ?: 'adc',
+            'adapter-crm' => getenv('SATELLITE_ADAPTER_CRM_DB') ?: '',
+            'crm'         => getenv('SATELLITE_CRM_DB') ?: 'crm',
+            'executive'   => getenv('SATELLITE_EXECUTIVE_DB') ?: 'executive',
+            'finance'     => getenv('SATELLITE_FINANCE_DB') ?: '',
+            'hr'          => getenv('SATELLITE_HR_DB') ?: 'hr',
+            'operations'  => getenv('SATELLITE_OPERATIONS_DB') ?: 'operations',
+        ],
+    ],
+
+    // Keycloak SSO (Phase 2/3 — OIDC login via realm `advws`)
+    'keycloak' => [
+        'enabled'       => filter_var(getenv('KEYCLOAK_ENABLED') ?: 'false', FILTER_VALIDATE_BOOLEAN),
+        'base_url'      => getenv('KEYCLOAK_BASE_URL') ?: 'http://localhost:8080',
+        'realm'         => getenv('KEYCLOAK_REALM') ?: 'advws',
+        'client_id'     => getenv('KEYCLOAK_CLIENT_ID') ?: 'platform-central',
+        'client_secret' => getenv('KEYCLOAK_CLIENT_SECRET') ?: '',
+        'redirect_uri'  => getenv('KEYCLOAK_REDIRECT_URI') ?: '',
     ],
 
 ]);

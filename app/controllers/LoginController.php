@@ -6,9 +6,20 @@ use Phalcon\Http\Request;
 class LoginController extends Controller
 {
     use HasLocale;
+    use SendsNginx404;
 
     public function initialize()
     {
+        // Local password authentication is disabled — sign-in is via Keycloak
+        // SSO (/sso/login) or the system-admin portal (/sysadmin/login).
+        // Only logout remains reachable; everything else returns a generic
+        // nginx 404 page. exit() is used because Phalcon 5 cannot stop the
+        // action once initialize() has been called.
+        if (strtolower($this->dispatcher->getActionName()) !== 'logout') {
+            $this->nginxNotFound()->send();
+            exit;
+        }
+
         $this->view->setVar('user', []);
         $this->shareLocaleToView();
     }
@@ -26,6 +37,7 @@ class LoginController extends Controller
         $returnUrl = $this->request->getQuery('returnUrl', 'string');
         $this->session->set('returnUrl', $returnUrl);
         $this->view->setVar('returnUrl', $returnUrl);
+        $this->view->setVar('keycloakEnabled', (bool) ($this->config->keycloak->enabled ?? false));
 
         // Pass to view
         // $this->view->setVars([
@@ -61,15 +73,23 @@ class LoginController extends Controller
 
         // Process login as before
         $email = $this->request->getPost('email', 'string');
-        $password = $this->encryptPass($this->request->getPost('password', 'string'));
+        $password = $this->request->getPost('password', 'string');
 
         $user = $this->db->fetchOne(
-            "SELECT * FROM admin_users WHERE email = :email AND password_hash = :password",
+            "SELECT * FROM admin_users WHERE email = :email",
             Phalcon\Db\Enum::FETCH_ASSOC,
-            ['email' => $email, 'password' => $password]
+            ['email' => $email]
         );
 
-        if ($user) {
+        if ($user && self::verifyPass($password, $user['password_hash'])) {
+            // Rehash legacy sha256 passwords (and any hash using an outdated
+            // algorithm) to bcrypt on successful login.
+            if (self::isLegacyHash($user['password_hash']) || password_needs_rehash($user['password_hash'], PASSWORD_BCRYPT)) {
+                $this->db->execute(
+                    "UPDATE admin_users SET password_hash = :password_hash WHERE id = :id",
+                    ['password_hash' => self::encryptPass($password), 'id' => $user['id']]
+                );
+            }
             $this->session->set('auth', [
                 'id' => $user['id'],
                 'email' => $user['email'],
@@ -192,7 +212,7 @@ class LoginController extends Controller
         $this->db->execute("UPDATE admin_users SET last_login_at = NOW() WHERE id = :id", ['id' => $user['id']]);
 
         $this->flashSession->success($this->locale->t('auth.password_set'));
-        $this->response->redirect('/dashboard/companies');
+        $this->response->redirect('/dashboard');
     }
 
     // public function selectTenantAction()
@@ -223,15 +243,54 @@ class LoginController extends Controller
 
     static public function encryptPass($password)
     {
-        $encpass = base64_encode($password);
-        $encpass = hash("sha256", $encpass);
-        return $encpass;
+        return password_hash($password, PASSWORD_BCRYPT);
+    }
+
+    /**
+     * Legacy hashing scheme: sha256(base64(password)). Kept so existing
+     * accounts can still log in; their hash is upgraded to bcrypt on success.
+     */
+    static public function legacyEncryptPass($password)
+    {
+        return hash("sha256", base64_encode($password));
+    }
+
+    static public function isLegacyHash($storedHash): bool
+    {
+        return is_string($storedHash)
+            && strlen($storedHash) === 64
+            && ctype_xdigit($storedHash);
+    }
+
+    static public function verifyPass($password, $storedHash): bool
+    {
+        if (empty($storedHash)) {
+            return false;
+        }
+        if (self::isLegacyHash($storedHash)) {
+            return hash_equals($storedHash, self::legacyEncryptPass($password));
+        }
+        return password_verify($password, $storedHash);
     }
 
     public function logoutAction()
     {
+        // SSO sessions sign out of Keycloak too (end_session endpoint).
+        $idToken = $this->session->get('sso_id_token');
         $this->session->destroy();
-        $this->response->redirect($this->config['loginPath']);
+
+        $kc = $this->config->keycloak ?? null;
+        if ($idToken && $kc && ($kc->enabled ?? false)) {
+            $postLogout = $this->request->getScheme() . '://'
+                . $this->request->getHttpHost() . '/';
+            $url = rtrim($kc->base_url, '/') . '/realms/' . $kc->realm
+                . '/protocol/openid-connect/logout'
+                . '?id_token_hint=' . urlencode($idToken)
+                . '&post_logout_redirect_uri=' . urlencode($postLogout);
+            return $this->response->redirect($url, true);
+        }
+
+        $this->response->redirect('/');
     }
 
 
