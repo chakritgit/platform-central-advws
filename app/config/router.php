@@ -51,108 +51,44 @@ $tenantLevelGroup = new RouterGroup([
 ]);
 $tenantLevelGroup->setPrefix('/{tenant_slug:' . $tenantSlugPattern . '}');
 
-// Tenant root -> redirect to the user's default company
+// Tenant root -> shut down (the tenant/company section is retired).
 $tenantLevelGroup->addGet('', [
-    'action' => 'dashboardRedirect'
+    'action' => 'notFound'
 ]);
 
 $tenantLevelGroup->addPost('/companies/set-default', [
     'action' => 'setDefaultCompany'
 ]);
 
-// Catch company-scoped paths accessed without a company_slug (e.g.
-// /{tenant_slug}/dashboard/settings). These would otherwise fall through
-// to Phalcon's default routing and treat the tenant slug as a controller
-// name, causing "handler class cannot be loaded" errors. The action
-// redirects to the user's default company in this tenant, or to the
-// global companies page when none is available.
-$tenantLevelGroup->addGet('/dashboard{params:.*}', [
-    'action' => 'dashboardRedirect'
+// Legacy tenant-level paths (/dashboard, /api) accessed without a
+// company_slug — the whole section is retired, so they 404.
+$tenantLevelGroup->add('/dashboard{params:.*}', [
+    'action' => 'notFound'
 ]);
-$tenantLevelGroup->addGet('/api{params:.*}', [
-    'action' => 'dashboardRedirect'
+$tenantLevelGroup->add('/api{params:.*}', [
+    'action' => 'notFound'
 ]);
 
 // NOTE: $tenantLevelGroup is mounted AFTER $tenantGroup below.
 // See the comment at the top of the tenant-level section for why.
 
 // =========================================================
-// Company-scoped routes (tenant_slug + company_slug)
-// All existing HR routes move under this nested prefix.
+// Company-scoped catch-all (tenant_slug + company_slug)
+// The entire dashboard section is retired — every URL under
+// /{tenant_slug}/{company_slug} returns the nginx-style 404.
 // Mounted FIRST so it has LOWER relevance than the
 // tenant-level group (which is mounted after).
 // =========================================================
 $tenantGroup = new RouterGroup([
-    'controller' => 'dashboard',
+    'controller' => 'tenant',
 ]);
 $tenantGroup->setPrefix('/{tenant_slug:' . $tenantSlugPattern . '}/{company_slug:' . $tenantSlugPattern . '}');
 
-// Company root -> company dashboard.
-$tenantGroup->addGet('', [
-    'action' => 'companiesDashboard'
+$tenantGroup->add('', [
+    'action' => 'notFound'
 ]);
-
-// Dashboard routes
-$tenantGroup->addGet('/dashboard', [
-    'action' => 'companiesDashboard'
-]);
-$tenantGroup->addGet('/dashboard/settings', [
-    'action' => 'settings'
-]);
-// Help Center (Super Admin only)
-$tenantGroup->addGet('/dashboard/help-center', [
-    'action' => 'helpCenter'
-]);
-
-// Custom Attributes routes
-$tenantGroup->addGet('/dashboard/settings/custom-attributes', [
-    'action' => 'customAttributes'
-]);
-$tenantGroup->addGet('/dashboard/settings/custom-attributes/create', [
-    'action' => 'customAttributesCreate'
-]);
-$tenantGroup->addPost('/dashboard/settings/custom-attributes/store', [
-    'action' => 'customAttributesStore'
-]);
-$tenantGroup->addGet('/dashboard/settings/custom-attributes/edit/{id:[0-9]+}', [
-    'action' => 'customAttributesEdit'
-]);
-$tenantGroup->addPost('/dashboard/settings/custom-attributes/update/{id:[0-9]+}', [
-    'action' => 'customAttributesUpdate'
-]);
-$tenantGroup->addPost('/dashboard/settings/custom-attributes/delete/{id:[0-9]+}', [
-    'action' => 'customAttributesDelete'
-]);
-
-// Admin Users routes
-$tenantGroup->addGet('/dashboard/settings/admin-users', [
-    'action' => 'adminUsers'
-]);
-$tenantGroup->addGet('/dashboard/settings/admin-users/create', [
-    'action' => 'adminUsersCreate'
-]);
-$tenantGroup->addPost('/dashboard/settings/admin-users/store', [
-    'action' => 'adminUsersStore'
-]);
-$tenantGroup->addGet('/dashboard/settings/admin-users/edit/{id:[0-9]+}', [
-    'action' => 'adminUsersEdit'
-]);
-$tenantGroup->addPost('/dashboard/settings/admin-users/update/{id:[0-9]+}', [
-    'action' => 'adminUsersUpdate'
-]);
-$tenantGroup->addPost('/dashboard/settings/admin-users/delete/{id:[0-9]+}', [
-    'action' => 'adminUsersDelete'
-]);
-
-// Translation save/delete endpoints (used by settings forms for
-// translated entity names; the translations browse/manage UI was removed)
-$tenantGroup->addPost('/dashboard/translations/store', [
-    'controller' => 'translation',
-    'action' => 'store'
-]);
-$tenantGroup->addPost('/dashboard/translations/delete/{id:[0-9]+}', [
-    'controller' => 'translation',
-    'action' => 'delete'
+$tenantGroup->add('/{params:.*}', [
+    'action' => 'notFound'
 ]);
 
 $router->mount($tenantGroup);
@@ -181,80 +117,34 @@ $router->addGet('/', [
     'action' => 'index'
 ]);
 
-// Companies routes (global, no tenant slug required)
-// /dashboard redirects to the user's default tenant/company workspace.
-// /dashboard/companies* routes are retained but the actions return 404 —
-// company administration has been retired from the dashboard.
-$router->addGet('/dashboard', [
-    'controller' => 'index',
-    'action' => 'legacyRedirect'
-]);
-$router->addGet('/dashboard/companies', [
-    'controller' => 'index',
-    'action' => 'companies'
-]);
-$router->addGet('/dashboard/companies/create', [
-    'controller' => 'index',
-    'action' => 'companiesCreate'
-]);
-$router->addGet('/dashboard/companies/edit/{id:[0-9]+}', [
-    'controller' => 'index',
-    'action' => 'companiesEdit'
-]);
-$router->addPost('/dashboard/companies/store', [
-    'controller' => 'index',
-    'action' => 'companiesStore'
-]);
-$router->addPost('/dashboard/companies/update/{id:[0-9]+}', [
-    'controller' => 'index',
-    'action' => 'companiesUpdate'
-]);
-$router->addPost('/dashboard/companies/delete/{id:[0-9]+}', [
-    'controller' => 'index',
-    'action' => 'companiesDelete'
-]);
-
-// Tenant administration — list view; management deep-links into /sysadmin.
-$router->addGet('/dashboard/tenants', [
-    'controller' => 'index',
-    'action' => 'tenants'
-]);
-
-// Profile routes (global, no tenant slug required)
-$router->addGet('/dashboard/profile', [
-    'controller' => 'index',
-    'action' => 'profile'
-]);
-$router->addPost('/dashboard/profile/save', [
-    'controller' => 'index',
-    'action' => 'profileSave'
-]);
-
-// Global language switcher (works on every page, no tenant/company context)
-$router->addPost('/dashboard/set-language', [
-    'controller' => 'index',
-    'action' => 'setLanguage'
-]);
-
-// Forced password change (used when admin_users.must_change_password = 1)
-$router->addGet('/dashboard/change-password', [
+// Forced password change — relocated off the retired /dashboard namespace.
+// Required by the must_change_password flow (Login, SysLogin, SysAdmin,
+// TenantBase and Index controllers all redirect here).
+$router->addGet('/change-password', [
     'controller' => 'index',
     'action' => 'changePassword'
 ]);
-$router->addPost('/dashboard/change-password/store', [
+$router->addPost('/change-password/store', [
     'controller' => 'index',
     'action' => 'changePasswordSave'
 ]);
 
-// Legacy URL redirects (GET only) - resolve default tenant
-$router->addGet('/dashboard{params:.*}', [
+// Global language switcher (works on every page, no tenant/company context)
+$router->addPost('/set-language', [
     'controller' => 'index',
-    'action' => 'legacyRedirect'
+    'action' => 'setLanguage'
 ]);
 
-$router->addGet('/api{params:.*}', [
+// The dashboard is retired — every legacy /dashboard and /api URL 404s.
+// The /api/tenants* sysadmin JSON routes below are registered later and
+// therefore take precedence over this catch-all.
+$router->add('/dashboard{params:.*}', [
     'controller' => 'index',
-    'action' => 'legacyRedirect'
+    'action' => 'notFound'
+]);
+$router->add('/api{params:.*}', [
+    'controller' => 'index',
+    'action' => 'notFound'
 ]);
 
 // System Admin portal (Super Admin only) — must be registered after the
@@ -311,6 +201,10 @@ $router->addPost('/sysadmin/tenants/update/{id:[0-9]+}', [
 $router->addPost('/sysadmin/tenants/delete/{id:[0-9]+}', [
     'controller' => 'sys-admin',
     'action' => 'tenantsDelete'
+]);
+$router->addGet('/sysadmin/diagram', [
+    'controller' => 'sys-admin',
+    'action' => 'diagram'
 ]);
 $router->addPost('/sysadmin/tenants/{id:[0-9]+}/links/store', [
     'controller' => 'sys-admin',

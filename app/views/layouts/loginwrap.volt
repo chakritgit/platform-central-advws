@@ -145,17 +145,6 @@
                     <a href="/" class="text-xl font-normal text-slate-900 notosan">
                         <p>{{config.appName}}</p>
                     </a>
-                    <!-- divider -->
-                    <!-- <ul class="hidden md:flex items-center gap-6">
-                        <li><div class="w-px h-6 ml-3 bg-slate-200"></div></li>
-                        <li>
-                            <a href="/dashboard" class="text-sm font-medium text-slate-900 notosan">Portfolio</a>
-                        </li>
-                        <li><div class="w-px h-6 bg-slate-200"></div></li>
-                        <li>
-                            <a href="https://mailmanager.igetticket.com/login" target="_blank" class="text-sm font-medium text-slate-900 notosan">Email Manager</a>
-                        </li>
-                    </ul> -->
                 </div>
 
                 <div class="flex items-center gap-5">

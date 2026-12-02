@@ -112,7 +112,7 @@ class LoginController extends Controller
             // Force password change on first login (or when flagged by admin).
             if ((int)($user['must_change_password'] ?? 0) === 1) {
                 $this->flashSession->warning($this->locale->t('auth.must_change_password_notice'));
-                return $this->response->redirect('/dashboard/change-password');
+                return $this->response->redirect('/change-password');
             }
 
             return $this->response->redirect('/dashboard');

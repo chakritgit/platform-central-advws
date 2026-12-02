@@ -10,9 +10,8 @@ use Phalcon\Mvc\Controller;
  *
  * Separate from the regular application login: success stores a `sys_auth`
  * session which is the only credential SysAdminController accepts. The
- * regular `auth` session is also populated so the sysadmin layout's
- * "Back to App" link and the forced change-password flow under /dashboard
- * keep working without a second login.
+ * regular `auth` session is also populated so the forced change-password
+ * flow keeps working without a second login.
  */
 class SysLoginController extends Controller
 {
@@ -76,8 +75,8 @@ class SysLoginController extends Controller
             'role'  => $user['role'],
         ];
         $this->session->set('sys_auth', $sessionUser);
-        // Also grant the regular app session so /dashboard links inside the
-        // sysadmin portal keep working for this user.
+        // Also grant the regular app session so the change-password flow
+        // keeps working for this user.
         $this->session->set('auth', $sessionUser);
 
         $this->db->execute("UPDATE admin_users SET last_login_at = NOW() WHERE id = :id", ['id' => $user['id']]);
@@ -92,7 +91,7 @@ class SysLoginController extends Controller
         // Force password change on first login (or when flagged by admin).
         if ((int) ($user['must_change_password'] ?? 0) === 1) {
             $this->flashSession->warning($this->locale->t('auth.must_change_password_notice'));
-            return $this->response->redirect('/dashboard/change-password');
+            return $this->response->redirect('/change-password');
         }
 
         $returnUrl = $this->session->get('sys_return_url');

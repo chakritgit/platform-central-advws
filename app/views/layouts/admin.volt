@@ -147,7 +147,7 @@
             <div class="flex items-center justify-left h-20 px-4 border-b border-slate-200">
                 <img src="/img/logo.png" alt="HR Logo" class="h-10">
                 <div class="w-px h-6 bg-slate-200"></div>
-                <a href="/{{ currentTenantSlug }}/{{ navCompanySlug }}/dashboard" class="text-md ml-2 font-bold text-slate-900 notosan">
+                <a href="/" class="text-md ml-2 font-bold text-slate-900 notosan">
                     <p>{{config.appName}}</p>
                 </a>
                 <div class="flex items-center gap-2">
@@ -163,36 +163,9 @@
                 {% set authUser = session.get('auth') %}
                 {% set isSuperAdminNav = authUser is defined and authUser is iterable and authUser['role'] is defined and authUser['role'] == 'Super Admin' %}
                 <ul class="space-y-1 px-3">
-                    {# ---- General ---- #}
-                    <li class="px-3 pt-2 pb-1 text-xs font-semibold uppercase tracking-wide text-slate-400 notosan">{{ t('nav.category.general') }}</li>
-                    <li>
-                        <a href="/{{ currentTenantSlug }}" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-700 rounded-lg hover:bg-slate-100 notosan">
-                            <i class="fas fa-home w-5 text-center text-slate-500"></i>
-                            {{ t('nav.dashboard') }}
-                        </a>
-                    </li>
-                    <li>
-                        <a href="/dashboard/tenants" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-700 rounded-lg hover:bg-slate-100 notosan">
-                            <i class="fas fa-layer-group w-5 text-center text-slate-500"></i>
-                            {{ t('nav.tenants') }}
-                        </a>
-                    </li>
-
-                    {# ---- System ---- #}
-                    <li class="px-3 pt-4 pb-1 text-xs font-semibold uppercase tracking-wide text-slate-400 notosan">{{ t('nav.category.system') }}</li>
-                    <li>
-                        <a href="/{{ currentTenantSlug ? currentTenantSlug ~ '/' : '' }}{{ navCompanySlug ? navCompanySlug ~ '/' : '' }}dashboard/settings" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-700 rounded-lg hover:bg-slate-100 notosan">
-                            <i class="fas fa-cog w-5 text-center text-slate-500"></i>
-                            {{ t('nav.settings') }}
-                        </a>
-                    </li>
                     {% if isSuperAdminNav %}
-                    <li>
-                        <a href="/{{ currentTenantSlug ? currentTenantSlug ~ '/' : '' }}{{ navCompanySlug ? navCompanySlug ~ '/' : '' }}dashboard/help-center" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-700 rounded-lg hover:bg-slate-100 notosan">
-                            <i class="fas fa-circle-question w-5 text-center text-slate-500"></i>
-                            {{ t('nav.help_center') }}
-                        </a>
-                    </li>
+                    {# ---- System ---- #}
+                    <li class="px-3 pt-2 pb-1 text-xs font-semibold uppercase tracking-wide text-slate-400 notosan">{{ t('nav.category.system') }}</li>
                     <li>
                         <a href="/sysadmin" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-700 rounded-lg hover:bg-slate-100 notosan">
                             <i class="fas fa-shield-halved w-5 text-center text-slate-500"></i>
@@ -240,7 +213,7 @@
                             </li>
                             <li><div class="w-px h-6 bg-slate-200"></div></li>
                             <li>
-                                <form id="languageSwitcherForm" action="/dashboard/set-language" method="POST">
+                                <form id="languageSwitcherForm" action="/set-language" method="POST">
                                     <input type="hidden" name="language_code" id="languageCodeInput" value="{{ activeLanguage|default('th') }}">
                                     {# Active language code for toggle highlighting #}
                                     {% set activeLangCode = activeLanguage|default('th') %}
@@ -329,13 +302,7 @@
                                     </svg>
                                 </div>
                                 <div class="absolute right-0 w-48 bg-white rounded-md shadow-lg py-1 z-10 hidden group-hover:block">
-                                    <!-- <a href="/{{ currentTenantSlug }}/{{ currentCompanySlug }}/dashboard/api-credentials" class="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">
-                                        <i class="fas fa-cog mr-2"></i> API Credentials
-                                    </a>
-                                    <a href="/{{ currentTenantSlug }}/{{ currentCompanySlug }}/dashboard/webhooks" class="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">
-                                        <i class="fas fa-cog mr-2"></i> Webhooks
-                                    </a> -->
-                                    <a href="/dashboard/profile" class="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">
+                                    <a href="/change-password" class="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">
                                         <i class="fas fa-cog mr-2"></i> {{ t('header.change_password') }}
                                     </a>
                                     <a href="{{ config.loginPath }}/logout" class="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">

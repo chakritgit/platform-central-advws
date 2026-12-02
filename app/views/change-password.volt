@@ -18,7 +18,7 @@
         {% endif %}
 
         <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
-            <form method="POST" action="/dashboard/change-password/store" class="space-y-5">
+            <form method="POST" action="/change-password/store" class="space-y-5">
 
                 <div>
                     <label for="new_password" class="block text-sm font-medium text-slate-700 mb-1 notosan">
@@ -75,7 +75,7 @@
 
                 <div class="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
                     {% if not mustChange %}
-                    <a href="/dashboard/profile"
+                    <a href="javascript:history.back()"
                         class="px-4 py-2 text-sm font-medium text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors">
                         {{ t('common.cancel') }}
                     </a>

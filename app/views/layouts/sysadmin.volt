@@ -99,9 +99,9 @@
                         </a>
                     </li>
                     <li>
-                        <a href="/dashboard" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-700 rounded-lg hover:bg-slate-100 notosan">
-                            <i class="fas fa-arrow-left w-5 text-center text-slate-500"></i>
-                            {{ t('sysadmin.nav.back_to_app') }}
+                        <a href="/sysadmin/diagram" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-700 rounded-lg hover:bg-slate-100 notosan">
+                            <i class="fas fa-diagram-project w-5 text-center text-slate-500"></i>
+                            {{ t('sysadmin.nav.diagram') }}
                         </a>
                     </li>
                 </ul>
@@ -151,7 +151,7 @@
                             </svg>
                         </div>
                         <div class="absolute right-0 w-48 bg-white rounded-md shadow-lg py-1 z-10 hidden group-hover:block">
-                            <a href="/dashboard/profile" class="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">
+                            <a href="/change-password" class="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">
                                 <i class="fas fa-cog mr-2"></i> {{ t('header.change_password') }}
                             </a>
                             <a href="/sysadmin/login/logout" class="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">

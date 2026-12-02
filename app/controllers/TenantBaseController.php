@@ -67,7 +67,7 @@ class TenantBaseController extends Controller
         $this->view->setVar('mustChange', $mustChange);
 
         if ($mustChange) {
-            $this->response->redirect('/dashboard/change-password')->send();
+            $this->response->redirect('/change-password')->send();
             exit;
         }
 
