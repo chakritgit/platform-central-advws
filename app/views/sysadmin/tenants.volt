@@ -7,11 +7,18 @@
             <h1 class="text-2xl font-bold text-slate-900 notosan">{{ t('sysadmin.tenants.title') }}</h1>
             <p class="text-sm text-slate-500 mt-1 notosan">{{ t('sysadmin.tenants.subtitle') }}</p>
         </div>
-        <a href="/sysadmin/tenants/create"
-            class="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium text-sm">
-            <i class="fas fa-plus"></i>
-            {{ t('sysadmin.tenants.new') }}
-        </a>
+        <div class="flex items-center gap-2">
+            <button type="button" id="reconcileBtn"
+                class="inline-flex items-center gap-2 px-4 py-2 bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-100 transition-colors font-medium text-sm shadow-sm">
+                <i class="fas fa-sync-alt"></i>
+                {{ t('sysadmin.reconcile.button') }}
+            </button>
+            <a href="/sysadmin/tenants/create"
+                class="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium text-sm">
+                <i class="fas fa-plus"></i>
+                {{ t('sysadmin.tenants.new') }}
+            </a>
+        </div>
     </div>
 
     {% if tenants|length > 0 %}
@@ -94,7 +101,43 @@
     {% endif %}
 </div>
 
+{# ---- Reconcile modal ---- #}
+<div id="reconcileModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div class="absolute inset-0 bg-slate-900/50" id="reconcileBackdrop"></div>
+    <div class="relative bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-2xl overflow-hidden">
+        <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+            <h2 class="text-base font-semibold text-slate-900 notosan flex items-center gap-2">
+                <i class="fas fa-sync-alt text-slate-400"></i>{{ t('sysadmin.reconcile.title') }}
+            </h2>
+            <button type="button" id="reconcileClose" class="text-slate-400 hover:text-slate-600 transition-colors">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
+        <div class="px-6 py-5">
+            <div id="reconcileSpinner" class="hidden flex items-center gap-3 text-sm text-slate-500">
+                <i class="fas fa-circle-notch fa-spin text-blue-500"></i>
+                {{ t('sysadmin.reconcile.running') }}
+            </div>
+            <pre id="reconcileOutput" class="whitespace-pre-wrap font-mono text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-4 max-h-96 overflow-y-auto"></pre>
+        </div>
+        <div class="px-6 py-4 border-t border-slate-100 flex justify-end">
+            <button type="button" id="reconcileCloseBtn"
+                class="px-4 py-2 text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors font-medium text-sm">
+                {{ t('common.close') }}
+            </button>
+        </div>
+    </div>
+</div>
+
 <script>
+    const reconcileI18n = {
+        synced: '{{ t('sysadmin.reconcile.synced') }}',
+        failed: '{{ t('sysadmin.reconcile.failed') }}',
+        errorLine: '{{ t('sysadmin.reconcile.error_line') }}',
+        orphans: '{{ t('sysadmin.reconcile.orphans') }}',
+        requestFailed: '{{ t('sysadmin.reconcile.request_failed') }}'
+    };
+
     document.addEventListener('DOMContentLoaded', function () {
         const searchInput = document.getElementById('tenantSearch');
         const table = document.getElementById('tenantsTable');
@@ -107,6 +150,56 @@
                 const text = row.textContent.toLowerCase();
                 row.style.display = text.includes(term) ? '' : 'none';
             });
+        });
+
+        // ---- Reconcile modal ----
+        const modal = document.getElementById('reconcileModal');
+        const spinner = document.getElementById('reconcileSpinner');
+        const output = document.getElementById('reconcileOutput');
+        const btn = document.getElementById('reconcileBtn');
+
+        const fmt = function (tpl, map) {
+            return tpl.replace(/%(\w+)%/g, function (_, k) { return map[k] !== undefined ? map[k] : _; });
+        };
+
+        const openModal = function () { modal.classList.remove('hidden'); };
+        const closeModal = function () { modal.classList.add('hidden'); };
+
+        document.getElementById('reconcileClose').addEventListener('click', closeModal);
+        document.getElementById('reconcileCloseBtn').addEventListener('click', closeModal);
+        document.getElementById('reconcileBackdrop').addEventListener('click', closeModal);
+
+        btn.addEventListener('click', function () {
+            openModal();
+            output.textContent = '';
+            spinner.classList.remove('hidden');
+            spinner.classList.add('flex');
+            btn.disabled = true;
+
+            fetch('/sysadmin/tenants/reconcile', { method: 'POST' })
+                .then(function (res) { return res.json(); })
+                .then(function (json) {
+                    const d = json.data || {};
+                    const lines = [
+                        fmt(reconcileI18n.synced, { n: d.synced || 0 }),
+                        fmt(reconcileI18n.failed, { n: d.failed || 0 })
+                    ];
+                    (d.errors || []).forEach(function (e) {
+                        lines.push('  ' + fmt(reconcileI18n.errorLine, { error: e }));
+                    });
+                    Object.keys(d.orphans || {}).forEach(function (system) {
+                        lines.push(fmt(reconcileI18n.orphans, { system: system, ids: d.orphans[system].join(', ') }));
+                    });
+                    output.textContent = lines.join('\n');
+                })
+                .catch(function () {
+                    output.textContent = reconcileI18n.requestFailed;
+                })
+                .finally(function () {
+                    spinner.classList.add('hidden');
+                    spinner.classList.remove('flex');
+                    btn.disabled = false;
+                });
         });
     });
 </script>

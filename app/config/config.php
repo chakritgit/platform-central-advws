@@ -67,6 +67,17 @@ return new \Phalcon\Config\Config([
             'hr'          => getenv('SATELLITE_HR_DB') ?: 'hr',
             'operations'  => getenv('SATELLITE_OPERATIONS_DB') ?: 'operations',
         ],
+        // Public base URL of each satellite, published into tenant_peers so
+        // satellites can deep-link into each other's UI. Empty = unknown.
+        'urls' => [
+            'adc'         => getenv('SATELLITE_ADC_URL') ?: '',
+            'adapter-crm' => getenv('SATELLITE_ADAPTER_CRM_URL') ?: '',
+            'crm'         => getenv('SATELLITE_CRM_URL') ?: '',
+            'executive'   => getenv('SATELLITE_EXECUTIVE_URL') ?: '',
+            'finance'     => getenv('SATELLITE_FINANCE_URL') ?: '',
+            'hr'          => getenv('SATELLITE_HR_URL') ?: '',
+            'operations'  => getenv('SATELLITE_OPERATIONS_URL') ?: '',
+        ],
     ],
 
     // Keycloak SSO (Phase 2/3 — OIDC login via realm `advws`)

@@ -9,28 +9,48 @@ use Phalcon\Di\Injectable;
  * Direct-write tenant provisioning to satellite databases (Phase 1).
  *
  * Each linked satellite keeps its own `tenants` table and the columns drift
- * per system (e.g. `crm`/`operations` have no slug/status, `hr` has no
- * public_id). COLUMN_MAP declares, per system, which central tenant columns
- * the remote table accepts and which remote column `remote_public_id`
- * identifies (public_id where present, the numeric id elsewhere).
+ * per system (e.g. `crm`/`operations` have no slug/status). COLUMN_MAP
+ * declares, per system, which central tenant columns the remote table
+ * accepts and which remote column `remote_public_id` identifies.
  *
  * Sync never throws: failures are recorded on the link row
  * (sync_status='failed', last_error) and reported back to the caller.
+ *
+ * syncPeerDirectory() additionally publishes a `tenant_peers` table into
+ * every satellite so same-tenant systems can discover one another: each
+ * row lists one of the tenant's links (system, remote_public_id,
+ * remote_name, base_url). The table is self-provisioned on first push and
+ * rebuilt per tenant — a deleted link stops advertising everywhere.
  */
 class TenantSyncService extends Injectable
 {
+    private const PEER_TABLE_DDL =
+        "CREATE TABLE IF NOT EXISTS `tenant_peers` (
+            `tenant_public_id` varchar(36) NOT NULL,
+            `system` varchar(50) NOT NULL,
+            `remote_public_id` varchar(64) NOT NULL,
+            `remote_name` varchar(255) DEFAULT NULL,
+            `base_url` varchar(255) DEFAULT NULL,
+            `synced_at` datetime DEFAULT NULL,
+            PRIMARY KEY (`tenant_public_id`, `system`),
+            KEY `idx_system_remote` (`system`, `remote_public_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
+
     private const COLUMN_MAP = [
         'adc'         => ['key' => 'public_id', 'cols' => ['public_id', 'name', 'slug', 'status', 'plan', 'billing_email']],
         'adapter-crm' => ['key' => 'public_id', 'cols' => ['public_id', 'name', 'slug', 'status', 'plan', 'billing_email']],
         'crm'         => ['key' => 'public_id', 'cols' => ['public_id', 'name']],
         'executive'   => ['key' => 'public_id', 'cols' => ['public_id', 'name', 'slug', 'status', 'plan', 'billing_email']],
         'finance'     => ['key' => 'public_id', 'cols' => ['public_id', 'name', 'slug', 'status', 'plan', 'billing_email']],
-        'hr'          => ['key' => 'id',        'cols' => ['name', 'slug', 'status', 'plan', 'billing_email']],
+        'hr'          => ['key' => 'public_id', 'cols' => ['public_id', 'name', 'slug', 'status', 'plan', 'billing_email']],
         'operations'  => ['key' => 'public_id', 'cols' => ['public_id', 'name']],
     ];
 
     /** @var array<string,\Phalcon\Db\Adapter\Pdo\Mysql> */
     private array $remoteDbs = [];
+
+    /** @var array<string,bool> satellite systems whose tenant_peers table was ensured this run */
+    private array $peerTableEnsured = [];
 
     /**
      * Upsert the tenant row in the satellite database for one link and
@@ -153,6 +173,112 @@ class TenantSyncService extends Injectable
     }
 
     /**
+     * Rebuild the `tenant_peers` directory for one tenant in every satellite.
+     *
+     * First wipes the tenant's rows in all configured systems (so a deleted
+     * link stops advertising the tenant in that satellite too), then
+     * re-publishes the current link set into every satellite the tenant is
+     * linked into — including each satellite's own entry, so peers can be
+     * told apart by the `system` column.
+     *
+     * Best-effort: unreachable satellites collect errors, never throw.
+     *
+     * @return string[] error messages, empty on full success
+     */
+    public function syncPeerDirectory(int $tenantId): array
+    {
+        $tenant = $this->db->fetchOne(
+            "SELECT public_id FROM tenants WHERE id = :id LIMIT 1",
+            DbEnum::FETCH_ASSOC,
+            ['id' => $tenantId]
+        );
+        if (!$tenant) {
+            return [];
+        }
+        $tenantPublicId = (string) $tenant['public_id'];
+
+        $links = $this->db->fetchAll(
+            "SELECT system, remote_public_id, remote_name FROM tenant_system_links " .
+            "WHERE tenant_id = :id AND sync_status != :unlinked",
+            DbEnum::FETCH_ASSOC,
+            ['id' => $tenantId, 'unlinked' => TenantSystemLinks::SYNC_UNLINKED]
+        );
+
+        $errors = [];
+        $linkedSystems = array_values(array_unique(array_column($links, 'system')));
+
+        // Pass 1 — drop this tenant's rows everywhere.
+        foreach (self::COLUMN_MAP as $system => $_map) {
+            try {
+                $db = $this->peerDb($system);
+                if ($db === null) {
+                    continue;
+                }
+                $db->execute(
+                    "DELETE FROM `tenant_peers` WHERE `tenant_public_id` = :t",
+                    ['t' => $tenantPublicId]
+                );
+            } catch (\Throwable $e) {
+                $errors[] = "{$system}: {$e->getMessage()}";
+            }
+        }
+
+        // Pass 2 — publish the link set into each linked satellite.
+        foreach ($linkedSystems as $system) {
+            try {
+                $db = $this->peerDb($system);
+                if ($db === null) {
+                    continue;
+                }
+                foreach ($links as $link) {
+                    $db->execute(
+                        "INSERT INTO `tenant_peers` " .
+                        "(`tenant_public_id`, `system`, `remote_public_id`, `remote_name`, `base_url`, `synced_at`) " .
+                        "VALUES (:t, :s, :r, :n, :u, NOW())",
+                        [
+                            't' => $tenantPublicId,
+                            's' => (string) $link['system'],
+                            'r' => (string) $link['remote_public_id'],
+                            'n' => $link['remote_name'],
+                            'u' => $this->remoteBaseUrl((string) $link['system']),
+                        ]
+                    );
+                }
+            } catch (\Throwable $e) {
+                $errors[] = "{$system}: {$e->getMessage()}";
+            }
+        }
+
+        return $errors;
+    }
+
+    /**
+     * Remove a tenant's rows from every satellite's peer directory — used
+     * when the tenant itself is deleted (no link set remains to rebuild).
+     *
+     * @return string[] error messages, empty on full success
+     */
+    public function purgePeerDirectory(string $tenantPublicId): array
+    {
+        $errors = [];
+        foreach (self::COLUMN_MAP as $system => $_map) {
+            try {
+                $db = $this->peerDb($system);
+                if ($db === null) {
+                    continue;
+                }
+                $db->execute(
+                    "DELETE FROM `tenant_peers` WHERE `tenant_public_id` = :t",
+                    ['t' => $tenantPublicId]
+                );
+            } catch (\Throwable $e) {
+                $errors[] = "{$system}: {$e->getMessage()}";
+            }
+        }
+        return $errors;
+    }
+
+    /**
      * Nightly reconciliation: re-attempt every live link, then report remote
      * tenant rows that no link claims (orphans — reported, not removed).
      *
@@ -174,6 +300,18 @@ class TenantSyncService extends Injectable
             } else {
                 $out['failed']++;
                 $out['errors'][] = "link #{$link['id']}: {$r['error']}";
+            }
+        }
+
+        // Refresh the peer directory for every tenant that has live links.
+        $tenantIds = $this->db->fetchAll(
+            "SELECT DISTINCT tenant_id FROM tenant_system_links WHERE sync_status != :unlinked",
+            DbEnum::FETCH_ASSOC,
+            ['unlinked' => TenantSystemLinks::SYNC_UNLINKED]
+        );
+        foreach ($tenantIds as $row) {
+            foreach ($this->syncPeerDirectory((int) $row['tenant_id']) as $err) {
+                $out['errors'][] = "peers tenant #{$row['tenant_id']}: {$err}";
             }
         }
 
@@ -209,6 +347,39 @@ class TenantSyncService extends Injectable
     private function remoteDbName(string $system): string
     {
         return (string) ($this->config->satellite_db->databases->{$system} ?? '');
+    }
+
+    private function remoteBaseUrl(string $system): ?string
+    {
+        $url = (string) ($this->config->satellite_db->urls->{$system} ?? '');
+        return $url !== '' ? $url : null;
+    }
+
+    /**
+     * Remote connection for the peer directory: null when the system has no
+     * configured database; lazily creates `tenant_peers` once per run.
+     */
+    private function peerDb(string $system): ?\Phalcon\Db\Adapter\Pdo\Mysql
+    {
+        $dbName = $this->remoteDbName($system);
+        if ($dbName === '') {
+            return null;
+        }
+        $db = $this->remoteDb($system, $dbName);
+        if (!isset($this->peerTableEnsured[$system])) {
+            // Only CREATE when the table is genuinely missing — the sync
+            // user may not hold the CREATE privilege, and MySQL would deny
+            // CREATE ... IF NOT EXISTS even when the table already exists.
+            $exists = $db->fetchOne(
+                "SHOW TABLES LIKE 'tenant_peers'",
+                DbEnum::FETCH_NUM
+            );
+            if (!$exists) {
+                $db->execute(self::PEER_TABLE_DDL);
+            }
+            $this->peerTableEnsured[$system] = true;
+        }
+        return $db;
     }
 
     private function remoteDb(string $system, string $dbName): \Phalcon\Db\Adapter\Pdo\Mysql

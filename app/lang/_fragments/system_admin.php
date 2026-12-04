@@ -147,7 +147,7 @@ return [
 
     // ---- satellite system links ----
     'sysadmin.links.title'                        => ['en' => 'Satellite System Links', 'th' => 'การเชื่อมระบบภายนอก'],
-    'sysadmin.links.subtitle'                     => ['en' => 'One link per satellite system. remote_public_id is the tenant UUID in that system.', 'th' => 'หนึ่งการเชื่อมต่อระบบ โดย remote_public_id คือ UUID ของผู้เช่าในระบบนั้น'],
+    'sysadmin.links.subtitle'                     => ['en' => 'One link per satellite system. Leave Remote Public ID blank to create a new tenant in that system, or enter an existing remote ID to link it.', 'th' => 'หนึ่งการเชื่อมต่อระบบ เว้นว่างรหัสสาธารณะระบบปลายทางเพื่อสร้างผู้เช่าใหม่ในระบบนั้น หรือระบุรหัสที่มีอยู่เพื่อเชื่อมกับผู้เช่าเดิม'],
     'sysadmin.links.system'                       => ['en' => 'System', 'th' => 'ระบบ'],
     'sysadmin.links.remote_public_id'             => ['en' => 'Remote Public ID', 'th' => 'รหัสสาธารณะระบบปลายทาง'],
     'sysadmin.links.remote_public_id_placeholder' => ['en' => 'e.g. 8f14e45f-ceea-467a-9da0-a9f1a40e9445', 'th' => 'เช่น 8f14e45f-ceea-467a-9da0-a9f1a40e9445'],
@@ -174,6 +174,22 @@ return [
     'sysadmin.flash.link_sync_failed'         => ['en' => 'Link saved, but sync failed: %error%', 'th' => 'บันทึกการเชื่อมแล้ว แต่ซิงก์ล้มเหลว: %error%'],
     'sysadmin.flash.links_resync_failed'      => ['en' => 'Tenant saved, but %n% link(s) failed to re-sync.', 'th' => 'บันทึกผู้เช่าแล้ว แต่ซิงก์การเชื่อมล้มเหลว %n% รายการ'],
     'sysadmin.links.sync_now'                 => ['en' => 'Sync now', 'th' => 'ซิงก์ตอนนี้'],
+    'sysadmin.links.provision_title'          => ['en' => 'Satellite Systems', 'th' => 'ระบบภายนอก'],
+    'sysadmin.links.provision_hint'           => ['en' => 'Tick each satellite system to set up for this tenant. Leave the Remote ID blank to create a new tenant in that system, or enter an existing remote ID to link it.', 'th' => 'เลือกระบบภายนอกที่ต้องการตั้งค่าให้ผู้เช่านี้ เว้นว่างรหัสระบบปลายทางเพื่อสร้างผู้เช่าใหม่ในระบบนั้น หรือระบุรหัสที่มีอยู่เพื่อเชื่อมกับผู้เช่าเดิม'],
+    'sysadmin.links.remote_id_default_hint'   => ['en' => 'Blank = create new remote tenant', 'th' => 'เว้นว่าง = สร้างผู้เช่าใหม่ในระบบ'],
+    'sysadmin.flash.tenant_created_links_failed' => ['en' => 'Tenant created, but %n% system link(s) failed:', 'th' => 'สร้างผู้เช่าแล้ว แต่การเชื่อมระบบล้มเหลว %n% รายการ:'],
+    'sysadmin.tenants.details'                => ['en' => 'Tenant Details', 'th' => 'รายละเอียดผู้เช่า'],
+    'sysadmin.tenants.copy_public_id'         => ['en' => 'Copy Public ID', 'th' => 'คัดลอกรหัสสาธารณะ'],
+
+    // ---- reconcile modal ----
+    'sysadmin.reconcile.button'          => ['en' => 'Reconcile', 'th' => 'กระทบยอด'],
+    'sysadmin.reconcile.title'           => ['en' => 'Link Reconciliation', 'th' => 'การกระทบยอดการเชื่อม'],
+    'sysadmin.reconcile.running'         => ['en' => 'Running reconciliation…', 'th' => 'กำลังกระทบยอด…'],
+    'sysadmin.reconcile.synced'          => ['en' => 'Synced: %n%', 'th' => 'ซิงก์สำเร็จ: %n%'],
+    'sysadmin.reconcile.failed'          => ['en' => 'Failed: %n%', 'th' => 'ล้มเหลว: %n%'],
+    'sysadmin.reconcile.error_line'      => ['en' => 'error: %error%', 'th' => 'ข้อผิดพลาด: %error%'],
+    'sysadmin.reconcile.orphans'         => ['en' => 'Orphan remote tenants in %system%: %ids%', 'th' => 'ผู้เช่าที่ไม่มีการเชื่อมใน %system%: %ids%'],
+    'sysadmin.reconcile.request_failed'  => ['en' => 'Reconcile request failed.', 'th' => 'คำขอกระทบยอดล้มเหลว'],
 
     // ---- tenant admin users extras (Phase 1) ----
     'sysadmin.tenant_admin_users.back'               => ['en' => 'Back to Users', 'th' => 'กลับไปที่ผู้ใช้'],
