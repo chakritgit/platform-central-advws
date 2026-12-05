@@ -202,6 +202,10 @@ $router->addPost('/sysadmin/tenants/delete/{id:[0-9]+}', [
     'controller' => 'sys-admin',
     'action' => 'tenantsDelete'
 ]);
+$router->addPost('/sysadmin/tenants/reconcile', [
+    'controller' => 'sys-admin',
+    'action' => 'tenantsReconcile'
+]);
 $router->addGet('/sysadmin/diagram', [
     'controller' => 'sys-admin',
     'action' => 'diagram'

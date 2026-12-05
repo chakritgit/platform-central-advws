@@ -6,15 +6,17 @@ use Jumbojett\OpenIDConnectClient;
 use Phalcon\Mvc\Controller;
 
 /**
- * Phase 3 — OIDC single sign-on via Keycloak (realm `advws`).
+ * Provider-agnostic OIDC single sign-on (Keycloak or Zitadel, selected by
+ * OidcProviderFactory — Zitadel wins when fully configured).
  *
- *   GET /sso/login    starts the auth-code flow (redirects to Keycloak)
+ *   GET /sso/login    starts the auth-code flow (redirects to the IdP)
  *   GET /sso/callback completes it: resolves the admin_users row by
  *                     sso_subject → email link → JIT provision, then
  *                     creates the same session('auth') as local login.
  *
  * The local password login is disabled — SSO is the only sign-in path.
- * SSO-only accounts have a NULL password_hash and auth_provider='sso'.
+ * SSO-only accounts have a NULL password_hash; auth_provider records which
+ * IdP the account is linked to ('keycloak' / 'zitadel'; legacy rows say 'sso').
  */
 class SsoController extends Controller
 {
@@ -28,7 +30,8 @@ class SsoController extends Controller
 
     public function loginAction()
     {
-        if (!$this->keycloakEnabled()) {
+        $provider = $this->provider();
+        if (!$provider) {
             return $this->response->redirect('/');
         }
 
@@ -45,7 +48,7 @@ class SsoController extends Controller
         }
 
         try {
-            $this->oidcClient()->authenticate(); // redirects to Keycloak
+            $provider->oidcClient()->authenticate(); // redirects to the IdP
         } catch (\Throwable $e) {
             $this->flashSession->error($this->locale->t('auth.sso.failed'));
             return $this->response->redirect('/');
@@ -54,12 +57,13 @@ class SsoController extends Controller
 
     public function callbackAction()
     {
-        if (!$this->keycloakEnabled()) {
+        $provider = $this->provider();
+        if (!$provider) {
             return $this->response->redirect('/');
         }
 
         try {
-            $oidc = $this->oidcClient();
+            $oidc = $provider->oidcClient();
             $oidc->authenticate(); // exchanges the code for tokens
         } catch (\Throwable $e) {
             $this->flashSession->error($this->locale->t('auth.sso.failed'));
@@ -70,12 +74,20 @@ class SsoController extends Controller
         $sub = isset($claims->sub) ? (string) $claims->sub : '';
         $email = isset($claims->email) ? strtolower(trim((string) $claims->email)) : '';
         $name = isset($claims->name) ? trim((string) $claims->name) : '';
+        $emailVerified = $claims->email_verified ?? null;
 
-        if ($email === '' || $name === '') {
+        // userinfo is needed when the ID token lacks profile claims, or when it
+        // says nothing about email verification (the check below requires a
+        // definitive answer from at least one source when available).
+        $info = null;
+        if ($email === '' || $name === '' || $emailVerified === null) {
             try {
                 $info = $oidc->requestUserInfo();
                 $email = $email !== '' ? $email : strtolower(trim((string) ($info->email ?? '')));
                 $name = $name !== '' ? $name : trim((string) ($info->name ?? ''));
+                if ($emailVerified === null) {
+                    $emailVerified = $info->email_verified ?? null;
+                }
             } catch (\Throwable $e) {
                 // fall through — the empty-check below reports the failure
             }
@@ -86,14 +98,33 @@ class SsoController extends Controller
             return $this->response->redirect('/');
         }
 
-        $realmRoles = $this->realmRoles($oidc);
-        $user = $this->resolveUser($sub, $email, $name, $realmRoles);
+        // An explicitly UNVERIFIED email must never link or provision an
+        // account — it would let an attacker adopt someone else's admin_users
+        // row by registering a matching unverified address at the IdP.
+        // A missing claim is tolerated (legacy IdPs) — only a definitive
+        // "false" rejects.
+        if ($emailVerified !== null && !filter_var($emailVerified, FILTER_VALIDATE_BOOLEAN)) {
+            $this->flashSession->error($this->locale->t('auth.sso.failed'));
+            return $this->response->redirect('/');
+        }
+
+        $roleKeys = $provider->extractRoles($oidc);
+        $role = $this->mapRole($roleKeys);
+        if ($role === null) {
+            // No known role — with the project authorization check enabled at
+            // the IdP this should be unreachable; treating it as an error is
+            // the fail-safe (never silently default to a privilege level).
+            $this->flashSession->error($this->locale->t('auth.sso.failed'));
+            return $this->response->redirect('/');
+        }
+
+        $user = $this->resolveUser($sub, $email, $name, $role, $provider->name());
         if (!$user) {
             $this->flashSession->error($this->locale->t('auth.sso.failed'));
             return $this->response->redirect('/');
         }
 
-        // Keep the id_token for the Keycloak end_session redirect on logout.
+        // Keep the id_token for the IdP end_session redirect on logout.
         $this->session->set('sso_id_token', $oidc->getIdToken());
         $this->session->set('auth', [
             'id'    => $user['id'],
@@ -116,7 +147,7 @@ class SsoController extends Controller
      * sso_subject match → email link → JIT provision. Returns the
      * admin_users row on success.
      */
-    private function resolveUser(string $sub, string $email, string $name, array $realmRoles): ?array
+    private function resolveUser(string $sub, string $email, string $name, string $role, string $providerName): ?array
     {
         $user = $this->db->fetchOne(
             "SELECT * FROM admin_users WHERE sso_subject = :sub LIMIT 1",
@@ -124,7 +155,6 @@ class SsoController extends Controller
             ['sub' => $sub]
         );
 
-        $role = $this->mapRole($realmRoles);
         $name = $name !== '' ? $name : strtok($email, '@');
 
         if (!$user) {
@@ -136,8 +166,8 @@ class SsoController extends Controller
             );
             if ($user) {
                 $this->db->execute(
-                    "UPDATE admin_users SET sso_subject = :sub, auth_provider = 'sso', role = :role WHERE id = :id",
-                    ['sub' => $sub, 'role' => $role, 'id' => $user['id']]
+                    "UPDATE admin_users SET sso_subject = :sub, auth_provider = :provider, role = :role WHERE id = :id",
+                    ['sub' => $sub, 'provider' => $providerName, 'role' => $role, 'id' => $user['id']]
                 );
                 $user['sso_subject'] = $sub;
                 $user['role'] = $role;
@@ -147,8 +177,8 @@ class SsoController extends Controller
             // JIT provisioning — no password; password form can't sign in.
             $this->db->execute(
                 "INSERT INTO admin_users (name, email, role, auth_provider, sso_subject, password_hash, created_at) " .
-                "VALUES (:name, :email, :role, 'sso', :sub, NULL, NOW())",
-                ['name' => $name, 'email' => $email, 'role' => $role, 'sub' => $sub]
+                "VALUES (:name, :email, :role, :provider, :sub, NULL, NOW())",
+                ['name' => $name, 'email' => $email, 'role' => $role, 'provider' => $providerName, 'sub' => $sub]
             );
 
             return $this->db->fetchOne(
@@ -158,7 +188,7 @@ class SsoController extends Controller
             );
         }
 
-        // Known SSO account — propagate role/name changes from Keycloak.
+        // Known SSO account — propagate role/name changes from the IdP.
         if ($user['role'] !== $role || $user['name'] !== $name) {
             $this->db->execute(
                 "UPDATE admin_users SET role = :role, name = :name WHERE id = :id",
@@ -171,52 +201,27 @@ class SsoController extends Controller
         return $user;
     }
 
-    private function realmRoles(OpenIDConnectClient $oidc): array
+    /**
+     * Provider role keys → admin_users role string. Highest privilege wins
+     * when several grants exist; returns null for no/unknown roles, which the
+     * caller must treat as an authentication failure — never as a default.
+     */
+    private function mapRole(array $roleKeys): ?string
     {
-        try {
-            $payload = $oidc->getAccessTokenPayload();
-            $roles = $payload->realm_access->roles ?? [];
-            return is_array($roles) ? $roles : [];
-        } catch (\Throwable $e) {
-            return [];
-        }
-    }
-
-    private function mapRole(array $realmRoles): string
-    {
-        if (in_array('super-admin', $realmRoles, true)) {
+        if (in_array('super-admin', $roleKeys, true)) {
             return 'Super Admin';
         }
-        if (in_array('admin', $realmRoles, true)) {
+        if (in_array('admin', $roleKeys, true)) {
             return 'Admin';
         }
-        return 'Member';
-    }
-
-    private function keycloakEnabled(): bool
-    {
-        return (bool) ($this->config->keycloak->enabled ?? false);
-    }
-
-    private function oidcClient(): OpenIDConnectClient
-    {
-        $kc = $this->config->keycloak;
-        $oidc = new OpenIDConnectClient(
-            rtrim($kc->base_url, '/') . '/realms/' . $kc->realm,
-            $kc->client_id,
-            $kc->client_secret
-        );
-        $oidc->setRedirectURL($this->redirectUri());
-        $oidc->addScope(['openid', 'profile', 'email']);
-        return $oidc;
-    }
-
-    private function redirectUri(): string
-    {
-        $uri = (string) ($this->config->keycloak->redirect_uri ?? '');
-        if ($uri !== '') {
-            return $uri;
+        if (in_array('member', $roleKeys, true)) {
+            return 'Member';
         }
-        return $this->request->getScheme() . '://' . $this->request->getHttpHost() . '/sso/callback';
+        return null;
+    }
+
+    private function provider(): ?OidcProviderInterface
+    {
+        return (new OidcProviderFactory($this->config))->provider();
     }
 }

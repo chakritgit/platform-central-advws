@@ -243,9 +243,9 @@ CREATE TABLE `tenant_system_links` (
   `public_id` char(36) NOT NULL,
   `tenant_id` int(11) NOT NULL,
   `system` varchar(50) NOT NULL,
-  `remote_public_id` char(36) NOT NULL,
+  `remote_public_id` varchar(64) NOT NULL,
   `remote_name` varchar(255) DEFAULT NULL,
-  `sync_status` enum('pending','synced','failed','unlinked') NOT NULL DEFAULT 'pending',
+  `sync_status` enum('pending','synced','failed','unlinked','metadata') NOT NULL DEFAULT 'pending',
   `remote_updated_at` datetime DEFAULT NULL,
   `last_synced_at` datetime DEFAULT NULL,
   `last_error` varchar(500) DEFAULT NULL,
@@ -418,8 +418,6 @@ ALTER TABLE `tenant_languages`
 --
 ALTER TABLE `tenant_system_links`
   ADD PRIMARY KEY (`id`),
-  ADD UNIQUE KEY `uq_tenant_system` (`tenant_id`,`system`),
-  ADD UNIQUE KEY `uq_system_remote` (`system`,`remote_public_id`),
   ADD UNIQUE KEY `uq_tsl_public_id` (`public_id`),
   ADD UNIQUE KEY `uq_tsl_tenant_system` (`tenant_id`,`system`),
   ADD UNIQUE KEY `uq_tsl_system_remote` (`system`,`remote_public_id`),

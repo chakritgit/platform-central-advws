@@ -161,6 +161,7 @@ class SysAdminController extends Controller
     {
         $this->view->setVar('title', $this->locale->t('sysadmin.tenants.new'));
         $this->view->setVar('mode', 'create');
+        $this->view->setVar('systems', TenantSystemLinks::SATELLITE_SYSTEMS);
         $this->view->pick('sysadmin/tenants-action');
     }
 
@@ -203,6 +204,16 @@ class SysAdminController extends Controller
             "VALUES (:admin_user_id, :tenant_id, 'tenant_admin', NOW())",
             ['admin_user_id' => (int) $auth['id'], 'tenant_id' => $newTenantId]
         );
+
+        // Provision satellite links for the systems ticked on the form.
+        $linkErrors = $this->provisionTenantLinks($newTenantId);
+        if ($linkErrors !== []) {
+            $this->flashSession->error(
+                $this->locale->t('sysadmin.flash.tenant_created_links_failed', ['n' => count($linkErrors)])
+                . ' ' . implode('; ', $linkErrors)
+            );
+            return $this->response->redirect('/sysadmin/tenants/edit/' . $newTenantId);
+        }
 
         $this->flashSession->success($this->locale->t('sysadmin.flash.tenant_created'));
         return $this->response->redirect('/sysadmin/tenants');
@@ -283,8 +294,22 @@ class SysAdminController extends Controller
             return $this->response->redirect('/sysadmin/tenants/edit/' . $id);
         }
 
+        // Refresh the peer directory — remote_name defaults may embed the
+        // tenant name, which can change here.
+        $this->di->get('tenantSyncService')->syncPeerDirectory($id);
+
         $this->flashSession->success($this->locale->t('sysadmin.flash.tenant_updated'));
         return $this->response->redirect('/sysadmin/tenants');
+    }
+
+    /**
+     * Full link + peer-directory reconciliation, triggered from the
+     * Tenants page modal. Returns the same report the CLI task prints.
+     */
+    public function tenantsReconcileAction()
+    {
+        $result = $this->di->get('tenantSyncService')->reconcileAll();
+        return $this->jsonResponse(true, 'Reconcile completed.', $result);
     }
 
     /**
@@ -312,6 +337,9 @@ class SysAdminController extends Controller
             return $this->response->redirect('/sysadmin/tenants');
         }
 
+        // Wipe the tenant from every satellite's peer directory.
+        $this->di->get('tenantSyncService')->purgePeerDirectory((string) $tenant['public_id']);
+
         $this->flashSession->success($this->locale->t('sysadmin.flash.tenant_deleted'));
         return $this->response->redirect('/sysadmin/tenants');
     }
@@ -335,52 +363,22 @@ class SysAdminController extends Controller
         $remotePublicId = trim($this->request->getPost('remote_public_id', 'string', ''));
         $remoteName = trim($this->request->getPost('remote_name', 'string', ''));
 
-        if (!in_array($system, TenantSystemLinks::SYSTEMS, true)) {
-            $this->flashSession->error($this->locale->t('sysadmin.flash.link_invalid_system'));
+        // Blank remote id on a satellite system means provision a new remote
+        // tenant keyed by the central tenant's public_id. Metadata systems such
+        // as ZITADEL cannot be auto-provisioned here and require an explicit ID.
+        if ($remotePublicId === '' && TenantSystemLinks::isSatelliteSystem($system)) {
+            $remotePublicId = (string) $tenant['public_id'];
+        }
+
+        $error = $this->createLinkAndSync($id, $system, $remotePublicId, $remoteName);
+        if ($error !== null) {
+            $this->flashSession->error($error);
             return $this->response->redirect($redirect);
         }
 
-        if ($remotePublicId === '' || strlen($remotePublicId) > 36) {
-            $this->flashSession->error($this->locale->t('sysadmin.flash.link_remote_id_required'));
-            return $this->response->redirect($redirect);
-        }
-
-        // uq_system_remote (system, remote_public_id) is global — refuse to
-        // re-point a remote row that already belongs to another tenant.
-        $conflict = $this->db->fetchOne(
-            "SELECT tenant_id FROM tenant_system_links WHERE system = :system AND remote_public_id = :remote_public_id AND tenant_id != :tenant_id LIMIT 1",
-            DbEnum::FETCH_ASSOC,
-            ['system' => $system, 'remote_public_id' => $remotePublicId, 'tenant_id' => $id]
-        );
-        if ($conflict) {
-            $this->flashSession->error($this->locale->t('sysadmin.flash.link_remote_in_use'));
-            return $this->response->redirect($redirect);
-        }
-
-        // uq_tenant_system (tenant_id, system) keeps 1:1 per system — an
-        // existing link for this system is updated rather than duplicated.
-        $this->db->execute(
-            "INSERT INTO tenant_system_links (public_id, tenant_id, system, remote_public_id, remote_name, sync_status, created_at, updated_at) " .
-            "VALUES (UUID(), :tenant_id, :system, :remote_public_id, :remote_name, 'pending', NOW(), NOW()) " .
-            "ON DUPLICATE KEY UPDATE remote_public_id = VALUES(remote_public_id), remote_name = VALUES(remote_name), " .
-            "sync_status = 'pending', last_error = NULL, updated_at = NOW()",
-            [
-                'tenant_id'        => $id,
-                'system'           => $system,
-                'remote_public_id' => $remotePublicId,
-                'remote_name'      => $remoteName !== '' ? $remoteName : null,
-            ]
-        );
-
-        $link = $this->db->fetchOne(
-            "SELECT id FROM tenant_system_links WHERE tenant_id = :tenant_id AND system = :system LIMIT 1",
-            DbEnum::FETCH_ASSOC,
-            ['tenant_id' => $id, 'system' => $system]
-        );
-        $result = $this->di->get('tenantSyncService')->syncLinkById((int) $link['id']);
-        if (!$result['ok']) {
-            $this->flashSession->error($this->locale->t('sysadmin.flash.link_sync_failed', ['error' => $result['error']]));
-            return $this->response->redirect($redirect);
+        // Re-publish the peer directory only when satellite membership changed.
+        if (TenantSystemLinks::isSatelliteSystem($system)) {
+            $this->di->get('tenantSyncService')->syncPeerDirectory($id);
         }
 
         $this->flashSession->success($this->locale->t('sysadmin.flash.link_saved'));
@@ -422,10 +420,21 @@ class SysAdminController extends Controller
         $linkId = (int) $this->dispatcher->getParam('link_id');
         $redirect = '/sysadmin/tenants/edit/' . $id;
 
+        $link = $this->db->fetchOne(
+            "SELECT system FROM tenant_system_links WHERE id = :link_id AND tenant_id = :tenant_id LIMIT 1",
+            DbEnum::FETCH_ASSOC,
+            ['link_id' => $linkId, 'tenant_id' => $id]
+        );
+
         $this->db->execute(
             "DELETE FROM tenant_system_links WHERE id = :link_id AND tenant_id = :tenant_id",
             ['link_id' => $linkId, 'tenant_id' => $id]
         );
+
+        // Re-publish only when the removed link affected satellite membership.
+        if ($link && TenantSystemLinks::isSatelliteSystem((string) $link['system'])) {
+            $this->di->get('tenantSyncService')->syncPeerDirectory($id);
+        }
 
         $this->flashSession->success($this->locale->t('sysadmin.flash.link_deleted'));
         return $this->response->redirect($redirect);
@@ -981,6 +990,117 @@ class SysAdminController extends Controller
      * present in the body fall back to the existing row ($existing) so
      * PATCH-style partial updates work.
      */
+    /**
+     * Create + immediately sync links for the systems ticked on the tenant
+     * create form. A blank remote id defaults to the new tenant's public_id
+     * (i.e. provision a fresh remote row rather than link an existing one).
+     *
+     * @return string[] human-readable failure messages, empty on success
+     */
+    private function provisionTenantLinks(int $tenantId): array
+    {
+        $systems = $this->request->getPost('systems');
+        if (!is_array($systems) || $systems === []) {
+            return [];
+        }
+
+        $tenant = $this->fetchTenant($tenantId);
+        if (!$tenant) {
+            return [];
+        }
+
+        $remoteIds   = (array) $this->request->getPost('link_remote_ids');
+        $remoteNames = (array) $this->request->getPost('link_remote_names');
+
+        $errors = [];
+        foreach ($systems as $system) {
+            $system = trim((string) $system);
+            if (!in_array($system, TenantSystemLinks::SYSTEMS, true)) {
+                continue;
+            }
+            $remoteId = trim((string) ($remoteIds[$system] ?? ''));
+            if ($remoteId === '' && TenantSystemLinks::isSatelliteSystem($system)) {
+                $remoteId = (string) $tenant['public_id'];
+            }
+            $remoteName = trim((string) ($remoteNames[$system] ?? ''));
+            if ($remoteName === '') {
+                $remoteName = (string) $tenant['name'];
+            }
+            $error = $this->createLinkAndSync($tenantId, $system, $remoteId, $remoteName);
+            if ($error !== null) {
+                $errors[] = "{$system}: {$error}";
+            }
+        }
+
+        foreach ($this->di->get('tenantSyncService')->syncPeerDirectory($tenantId) as $err) {
+            $errors[] = "peers: {$err}";
+        }
+        return $errors;
+    }
+
+    /**
+     * Validate + persist one tenant_system_links row, then push the tenant
+     * to the satellite. Returns a translated error message, null on success.
+     */
+    private function createLinkAndSync(int $tenantId, string $system, string $remotePublicId, string $remoteName): ?string
+    {
+        if (!in_array($system, TenantSystemLinks::SYSTEMS, true)) {
+            return $this->locale->t('sysadmin.flash.link_invalid_system');
+        }
+
+        if ($remotePublicId === '' || mb_strlen($remotePublicId) > 64) {
+            return $this->locale->t('sysadmin.flash.link_remote_id_required');
+        }
+
+        $initialSyncStatus = TenantSystemLinks::isMetadataSystem($system)
+            ? TenantSystemLinks::SYNC_METADATA
+            : TenantSystemLinks::SYNC_PENDING;
+
+        // uq_tsl_system_remote (system, remote_public_id) is global — refuse to
+        // re-point a remote row that already belongs to another tenant.
+        $conflict = $this->db->fetchOne(
+            "SELECT tenant_id FROM tenant_system_links WHERE system = :system AND remote_public_id = :remote_public_id AND tenant_id != :tenant_id LIMIT 1",
+            DbEnum::FETCH_ASSOC,
+            ['system' => $system, 'remote_public_id' => $remotePublicId, 'tenant_id' => $tenantId]
+        );
+        if ($conflict) {
+            return $this->locale->t('sysadmin.flash.link_remote_in_use');
+        }
+
+        // uq_tsl_tenant_system (tenant_id, system) keeps 1:1 per system — an
+        // existing link for this system is updated rather than duplicated.
+        $this->db->execute(
+            "INSERT INTO tenant_system_links (public_id, tenant_id, system, remote_public_id, remote_name, sync_status, created_at, updated_at) " .
+            "VALUES (UUID(), :tenant_id, :system, :remote_public_id, :remote_name, :sync_status, NOW(), NOW()) " .
+            "ON DUPLICATE KEY UPDATE remote_public_id = VALUES(remote_public_id), remote_name = VALUES(remote_name), " .
+            "sync_status = VALUES(sync_status), last_error = NULL, updated_at = NOW()",
+            [
+                'tenant_id'        => $tenantId,
+                'system'           => $system,
+                'remote_public_id' => $remotePublicId,
+                'remote_name'      => $remoteName !== '' ? $remoteName : null,
+                'sync_status'      => $initialSyncStatus,
+            ]
+        );
+
+        $link = $this->db->fetchOne(
+            "SELECT id FROM tenant_system_links WHERE tenant_id = :tenant_id AND system = :system LIMIT 1",
+            DbEnum::FETCH_ASSOC,
+            ['tenant_id' => $tenantId, 'system' => $system]
+        );
+
+        if (TenantSystemLinks::isMetadataSystem($system)) {
+            return null;
+        }
+
+        $result = $this->di->get('tenantSyncService')->syncLinkById((int) $link['id']);
+        if (!$result['ok']) {
+            return $this->locale->t('sysadmin.flash.link_sync_failed', ['error' => $result['error']]);
+        }
+
+        return null;
+    }
+
     private function tenantInput(bool $isApi = false, ?array $existing = null): array
     {
         if ($isApi) {

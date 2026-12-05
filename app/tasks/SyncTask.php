@@ -29,6 +29,7 @@ class SyncTask extends Task
 
         echo "Synced: {$result['synced']}\n";
         echo "Failed: {$result['failed']}\n";
+        echo "Metadata-only links: {$result['metadata']}\n";
 
         foreach ($result['errors'] as $error) {
             echo "  error: {$error}\n";

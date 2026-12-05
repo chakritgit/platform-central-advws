@@ -1,0 +1,9 @@
+# Local environment — may contain real secrets after editing
+.env
+
+# Bootstrap output written by zitadel-api: machine PAT + login-client PAT.
+# These grant IAM_OWNER / IAM_LOGIN_CLIENT access — never commit.
+bootstrap/
+
+# provisioning.sh output: client id/secret, project id, test user ids
+provisioning-output.env

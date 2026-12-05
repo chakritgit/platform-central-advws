@@ -67,6 +67,17 @@ return new \Phalcon\Config\Config([
             'hr'          => getenv('SATELLITE_HR_DB') ?: 'hr',
             'operations'  => getenv('SATELLITE_OPERATIONS_DB') ?: 'operations',
         ],
+        // Public base URL of each satellite, published into tenant_peers so
+        // satellites can deep-link into each other's UI. Empty = unknown.
+        'urls' => [
+            'adc'         => getenv('SATELLITE_ADC_URL') ?: '',
+            'adapter-crm' => getenv('SATELLITE_ADAPTER_CRM_URL') ?: '',
+            'crm'         => getenv('SATELLITE_CRM_URL') ?: '',
+            'executive'   => getenv('SATELLITE_EXECUTIVE_URL') ?: '',
+            'finance'     => getenv('SATELLITE_FINANCE_URL') ?: '',
+            'hr'          => getenv('SATELLITE_HR_URL') ?: '',
+            'operations'  => getenv('SATELLITE_OPERATIONS_URL') ?: '',
+        ],
     ],
 
     // Keycloak SSO (Phase 2/3 — OIDC login via realm `advws`)
@@ -77,6 +88,19 @@ return new \Phalcon\Config\Config([
         'client_id'     => getenv('KEYCLOAK_CLIENT_ID') ?: 'platform-central',
         'client_secret' => getenv('KEYCLOAK_CLIENT_SECRET') ?: '',
         'redirect_uri'  => getenv('KEYCLOAK_REDIRECT_URI') ?: '',
+    ],
+
+    // Zitadel SSO — parallel OIDC provider. When enabled AND fully configured
+    // it wins over Keycloak (see OidcProviderFactory); Keycloak stays as the
+    // rollback path. `domain` is the full external URL incl. scheme, no path —
+    // e.g. https://my-dev-instance-abuont.au1.zitadel.cloud
+    'zitadel' => [
+        'enabled'       => filter_var(getenv('ZITADEL_ENABLED') ?: 'false', FILTER_VALIDATE_BOOLEAN),
+        'domain'        => getenv('ZITADEL_DOMAIN') ?: '',
+        'project_id'    => getenv('ZITADEL_PROJECT_ID') ?: '',
+        'client_id'     => getenv('ZITADEL_CLIENT_ID') ?: '',
+        'client_secret' => getenv('ZITADEL_CLIENT_SECRET') ?: '',
+        'redirect_uri'  => getenv('ZITADEL_REDIRECT_URI') ?: '',
     ],
 
 ]);

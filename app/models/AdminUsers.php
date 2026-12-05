@@ -14,6 +14,7 @@ class AdminUsers extends Model
 
     public const PROVIDER_LOCAL = 'local';
     public const PROVIDER_KEYCLOAK = 'keycloak';
+    public const PROVIDER_ZITADEL = 'zitadel';
 
     public ?int $id = null;
     public string $name;
