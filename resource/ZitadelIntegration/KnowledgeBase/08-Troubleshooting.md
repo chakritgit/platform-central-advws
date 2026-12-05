@@ -18,6 +18,37 @@
 | Empty `email` claim | id_token omits profile claims when access token issued (per OIDC spec) | Controller already falls back to userinfo — check userinfo call succeeded |
 | Discovery fails (`/.well-known/openid-configuration` unreachable) | wrong domain value / outbound TLS broken in container | `ZITADEL_DOMAIN` must be bare origin, no path; verify CA bundle in Docker image |
 
+## Field reports — verified in production, 2026-12-05
+
+Findings from the actual first rollout against Zitadel Cloud
+(`my-dev-instance-abuont.au1.zitadel.cloud`):
+
+1. **"Unknown error occurred" in the Zitadel login v2 UI** — rendered when the user
+   selects/enters an account that has **no grant on the project** while "Only
+   authorized users can authenticate" is ON. The refusal is correct; only the UX is
+   cryptic. Crucially, this applies to the **instance-owner account too**: being
+   instance admin (e.g. the cloud signup account) does not imply any project
+   authorization — every human user needs an explicit grant in the project.
+2. **Console application authentication method must be BASIC** for server-side PHP.
+   An app created with method `None` is a public client — it has no client secret and
+   the token exchange cannot authenticate. Fix in Console → app → Configuration.
+3. **Zitadel error IDs are not resource IDs.** API error responses carry identifiers
+   like `AUTHZ-cdgFk` in a shape similar to numeric resource IDs. Automation that
+   extracts "the new resource's ID" from responses must treat non-numeric/known-error
+   output as failure — `provision.sh` was hardened for exactly this after a real
+   misfire.
+4. **Post-logout redirect URI trailing slash is significant** — register
+   `https://platform-manager.advws.com/` exactly, including the slash.
+5. **Database confusion trap:** platform-central and satellite systems (e.g. `hr`)
+   each have their own `admin_users` table — only the central one has
+   `auth_provider`/`sso_subject` columns (until satellites implement SSO). SQL against
+   the wrong database fails with `#1054 Unknown column` or silently hits the wrong
+   population. Use fully-qualified `` `platform-central`.admin_users `` in shared
+   phpMyAdmin sessions.
+6. **Verified working:** end-to-end login via the cloud sandbox, JIT row creation
+   with correct role mapping (`admin` grant → role `Admin` in `admin_users`), role
+   delivery through verified ID-token claims.
+
 ## Debugging checklist
 
 1. `curl https://<domain>/.well-known/openid-configuration` — issuer resolves and
