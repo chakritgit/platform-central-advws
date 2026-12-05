@@ -65,6 +65,15 @@ class TenantSyncService extends Injectable
         $dbName = $this->remoteDbName($system);
 
         try {
+            if (TenantSystemLinks::isMetadataSystem($system)) {
+                $this->db->execute(
+                    "UPDATE tenant_system_links SET sync_status = :status, last_error = NULL, updated_at = NOW() WHERE id = :id",
+                    ['status' => TenantSystemLinks::SYNC_METADATA, 'id' => (int) $link['id']]
+                );
+
+                return ['ok' => true, 'error' => null];
+            }
+
             if ($map === null || $dbName === '') {
                 throw new \RuntimeException("No satellite database configured for system '{$system}'.");
             }
@@ -166,6 +175,9 @@ class TenantSyncService extends Injectable
 
         $results = [];
         foreach ($links as $link) {
+            if (TenantSystemLinks::isMetadataSystem((string) $link['system'])) {
+                continue;
+            }
             $results[(int) $link['id']] = $this->syncLink($link, $tenant);
         }
 
@@ -203,6 +215,10 @@ class TenantSyncService extends Injectable
             DbEnum::FETCH_ASSOC,
             ['id' => $tenantId, 'unlinked' => TenantSystemLinks::SYNC_UNLINKED]
         );
+        $links = array_values(array_filter(
+            $links,
+            static fn ($link) => TenantSystemLinks::isSatelliteSystem((string) $link['system'])
+        ));
 
         $errors = [];
         $linkedSystems = array_values(array_unique(array_column($links, 'system')));
@@ -282,18 +298,23 @@ class TenantSyncService extends Injectable
      * Nightly reconciliation: re-attempt every live link, then report remote
      * tenant rows that no link claims (orphans — reported, not removed).
      *
-     * @return array{synced: int, failed: int, errors: string[], orphans: array<string,string[]>}
+     * @return array{synced: int, failed: int, metadata: int, errors: string[], orphans: array<string,string[]>}
      */
     public function reconcileAll(): array
     {
-        $out = ['synced' => 0, 'failed' => 0, 'errors' => [], 'orphans' => []];
+        $out = ['synced' => 0, 'failed' => 0, 'metadata' => 0, 'errors' => [], 'orphans' => []];
 
         $links = $this->db->fetchAll(
-            "SELECT id FROM tenant_system_links WHERE sync_status != :unlinked ORDER BY id",
+            "SELECT id, system FROM tenant_system_links WHERE sync_status != :unlinked ORDER BY id",
             DbEnum::FETCH_ASSOC,
             ['unlinked' => TenantSystemLinks::SYNC_UNLINKED]
         );
         foreach ($links as $link) {
+            if (TenantSystemLinks::isMetadataSystem((string) $link['system'])) {
+                $out['metadata']++;
+                continue;
+            }
+
             $r = $this->syncLinkById((int) $link['id']);
             if ($r['ok']) {
                 $out['synced']++;

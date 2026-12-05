@@ -107,7 +107,7 @@
                                 <span class="font-mono text-sm font-medium text-slate-800">{{ system }}</span>
                             </label>
                             <div class="system-card-inputs hidden px-4 pb-4 pt-3 border-t border-slate-100 space-y-2">
-                                <input type="text" name="link_remote_ids[{{ system }}]" maxlength="36" disabled
+                                <input type="text" name="link_remote_ids[{{ system }}]" maxlength="64" disabled
                                     class="link-remote-id w-full px-3 py-2 border border-slate-300 rounded-lg font-mono text-xs disabled:bg-slate-50 disabled:text-slate-400 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
                                     placeholder="{{ t('sysadmin.links.remote_id_default_hint') }}">
                                 <input type="text" name="link_remote_names[{{ system }}]" maxlength="255" disabled
@@ -167,6 +167,8 @@
                                 <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800"><i class="fas fa-check-circle"></i>{{ t('sysadmin.links.status_synced') }}</span>
                                 {% elseif link['sync_status'] == 'failed' %}
                                 <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800" title="{{ link['last_error'] }}"><i class="fas fa-times-circle"></i>{{ t('sysadmin.links.status_failed') }}</span>
+                                {% elseif link['sync_status'] == 'metadata' %}
+                                <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800"><i class="fas fa-database"></i>{{ t('sysadmin.links.status_metadata') }}</span>
                                 {% elseif link['sync_status'] == 'unlinked' %}
                                 <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700"><i class="fas fa-unlink"></i>{{ t('sysadmin.links.status_unlinked') }}</span>
                                 {% else %}
@@ -175,12 +177,14 @@
                             </td>
                             <td class="px-6 py-3 text-slate-500 text-xs whitespace-nowrap">{{ link['last_synced_at'] is not empty ? link['last_synced_at'] : '—' }}</td>
                             <td class="px-6 py-3 text-right whitespace-nowrap">
+                                {% if link['sync_status'] != 'metadata' %}
                                 <form action="/sysadmin/tenants/{{ tenant['id'] }}/links/sync/{{ link['id'] }}" method="POST" class="inline">
                                     <button type="submit"
                                         class="text-sky-600 hover:text-sky-800 text-sm font-medium px-2 py-1 rounded hover:bg-sky-50 transition">
                                         <i class="fas fa-sync-alt mr-1"></i>{{ t('sysadmin.links.sync_now') }}
                                     </button>
                                 </form>
+                                {% endif %}
                                 <form action="/sysadmin/tenants/{{ tenant['id'] }}/links/delete/{{ link['id'] }}" method="POST" class="inline"
                                     onsubmit="return confirm('<?= $this->getDI()->get('locale')->t('sysadmin.links.confirm_delete') ?>');">
                                     <button type="submit"
@@ -220,7 +224,7 @@
                 </div>
                 <div>
                     <label class="block text-xs font-medium text-slate-700 mb-1 notosan">{{ t('sysadmin.links.remote_public_id') }}</label>
-                    <input type="text" name="remote_public_id" maxlength="36"
+                    <input type="text" name="remote_public_id" maxlength="64"
                         class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none font-mono text-sm"
                         placeholder="{{ t('sysadmin.links.remote_id_default_hint') }}">
                 </div>

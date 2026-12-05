@@ -325,7 +325,7 @@ erDiagram
         int tenant_id FK
         string system "adc|adapter-crm|crm|executive|finance|hr|operations"
         string remote_public_id
-        enum sync_status "pending|synced|failed|unlinked"
+        enum sync_status "pending|synced|failed|unlinked|metadata"
         string last_error
     }
     tenant_user_map {

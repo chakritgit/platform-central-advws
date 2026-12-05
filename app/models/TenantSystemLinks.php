@@ -12,9 +12,30 @@ class TenantSystemLinks extends Model
     public const SYNC_SYNCED = 'synced';
     public const SYNC_FAILED = 'failed';
     public const SYNC_UNLINKED = 'unlinked';
+    public const SYNC_METADATA = 'metadata';
 
     /**
-     * Satellite systems that can be linked to a central tenant.
+     * Satellite applications provisioned by TenantSyncService.
+     */
+    public const SATELLITE_SYSTEMS = [
+        'adapter-crm',
+        'adc',
+        'crm',
+        'executive',
+        'finance',
+        'hr',
+        'operations',
+    ];
+
+    /**
+     * Metadata-only links stored centrally but never provisioned as satellite databases.
+     */
+    public const METADATA_SYSTEMS = [
+        'zitadel',
+    ];
+
+    /**
+     * All systems that may be linked to a central tenant.
      */
     public const SYSTEMS = [
         'adapter-crm',
@@ -24,7 +45,18 @@ class TenantSystemLinks extends Model
         'finance',
         'hr',
         'operations',
+        'zitadel',
     ];
+
+    public static function isSatelliteSystem(string $system): bool
+    {
+        return in_array($system, self::SATELLITE_SYSTEMS, true);
+    }
+
+    public static function isMetadataSystem(string $system): bool
+    {
+        return in_array($system, self::METADATA_SYSTEMS, true);
+    }
 
     public ?int $id = null;
     public ?string $public_id = null;

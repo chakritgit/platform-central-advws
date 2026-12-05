@@ -1,0 +1,228 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  annotations:
+    deployment.kubernetes.io/revision: "6"
+  creationTimestamp: "2026-11-26T06:36:38Z"
+  generation: 6
+  name: platform-manager-phalcon-php
+  namespace: cdi-advws
+  resourceVersion: "465918951"
+  uid: 9dc702db-bb10-4576-8ed0-09e0740d847b
+spec:
+  progressDeadlineSeconds: 600
+  replicas: 1
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app: platform-manager-phalcon-php
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/restartedAt: "2026-12-01T15:02:43.572Z"
+      creationTimestamp: null
+      labels:
+        app: platform-manager-phalcon-php
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values:
+                      - kube-node3
+      containers:
+        - env:
+            - name: TZ
+              value: Asia/Bangkok
+            - name: APP_DEBUG
+              value: "true"
+            - name: ENV_MODE
+              value: development
+            - name: APP_BASE_URL
+              value: https://platform-manager.advws.com
+            - name: VITE_API_BASE
+              value: https://platform-manager.advws.com
+            - name: VITE_ALLOWED_HOSTS
+              value: dev.platform-manager.advws.com,staging.platform-manager.advws.com,platform-manager.advws.com,192.168.33.31
+            - name: CORS_ALLOWED_ORIGINS
+              value: dev.platform-manager.advws.com,staging.platform-manager.advws.com,platform-manager.advws.com,http://192.168.33.31:31119
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  key: JWT_SECRET
+                  name: platform-manager-env-secret
+            - name: SSH_PORT
+              value: "2222"
+            - name: SSH_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  key: SSH_PASSWORD
+                  name: platform-manager-env-secret
+            - name: DB_ADAPTER
+              value: Mysql
+            - name: DB_HOST
+              value: mariadb.cdi-advws
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  key: DB_USERNAME
+                  name: platform-manager-env-secret
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  key: DB_PASSWORD
+                  name: platform-manager-env-secret
+            - name: DB_NAME
+              value: platform-central
+            - name: DB_CHARSET
+              value: utf8
+            - name: PLATFORM_CREDENTIALS_KEY
+              valueFrom:
+                secretKeyRef:
+                  key: PLATFORM_CREDENTIALS_KEY
+                  name: adc-phalcon-php-auto-secrets
+            - name: PLATFORM_COOKIE_SIGN_KEY
+              valueFrom:
+                secretKeyRef:
+                  key: PLATFORM_COOKIE_SIGN_KEY
+                  name: shared-app-secrets
+            - name: INFLUXDB_URL
+              value: http://influxdb:8086
+            - name: BROADCAST_DRIVER
+              value: pusher
+            - name: PUSHER_PUBLIC_HOST
+              value: ws-platform-manager.advws.com
+            - name: PUSHER_PUBLIC_PORT
+              value: "443"
+            - name: PUSHER_APP_ID
+              value: crm_ws_app
+            - name: PUSHER_APP_KEY
+              value: advws_soketi_key
+            - name: PUSHER_APP_SECRET
+              valueFrom:
+                secretKeyRef:
+                  key: PUSHER_APP_SECRET
+                  name: platform-manager-env-secret
+            - name: PUSHER_HOST
+              value: soketi-svc
+            - name: PUSHER_PORT
+              value: "6001"
+            - name: PUSHER_SCHEME
+              value: http
+            - name: RABBITMQ_HOST
+              value: rabbitmq-internal
+            - name: RABBITMQ_PORT
+              value: "5672"
+            - name: RABBITMQ_USER
+              value: snzkshhy
+            - name: RABBITMQ_VHOST
+              value: snzkshhy
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  key: password
+                  name: rabbitmq-credentials
+          image: cr.advws.com/platform-central-advws:db6f6773
+          imagePullPolicy: IfNotPresent
+          name: platform-manager-phalcon-php
+          ports:
+            - containerPort: 9000
+              protocol: TCP
+            - containerPort: 2222
+              protocol: TCP
+            - containerPort: 5173
+              protocol: TCP
+          resources: {}
+          terminationMessagePath: /dev/termination-log
+          terminationMessagePolicy: File
+          volumeMounts:
+            - mountPath: /shared-assets
+              name: shared-assets
+            - mountPath: /app/public/files
+              name: uploads-volume
+        - env:
+            - name: VITE_ALLOWED_HOSTS
+              value: dev.platform-manager.advws.com,staging.platform-manager.advws.com,platform-manager.advws.com,192.168.33.31
+          image: nginx:alpine
+          imagePullPolicy: IfNotPresent
+          name: nginx-sidecar
+          ports:
+            - containerPort: 80
+              protocol: TCP
+          resources: {}
+          terminationMessagePath: /dev/termination-log
+          terminationMessagePolicy: File
+          volumeMounts:
+            - mountPath: /etc/nginx/conf.d/default.conf
+              name: nginx-config-volume
+              subPath: default.conf
+            - mountPath: /app/public
+              name: shared-assets
+            - mountPath: /app/public/files
+              name: uploads-volume
+            - mountPath: /usr/local/etc/php/conf.d/custom-session.ini
+              name: php-session-volume
+              subPath: custom-session.ini
+      dnsPolicy: ClusterFirst
+      imagePullSecrets:
+        - name: dockersecret
+      initContainers:
+        - command:
+            - sh
+            - -c
+            - cp -R /app/public/* /shared-assets/
+          env:
+            - name: VITE_ALLOWED_HOSTS
+              value: dev.platform-manager.advws.com,staging.platform-manager.advws.com,platform-manager.advws.com,192.168.33.31
+          image: cr.advws.com/platform-central-advws:db6f6773
+          imagePullPolicy: IfNotPresent
+          name: copy-static-assets
+          resources: {}
+          terminationMessagePath: /dev/termination-log
+          terminationMessagePolicy: File
+          volumeMounts:
+            - mountPath: /shared-assets
+              name: shared-assets
+      restartPolicy: Always
+      schedulerName: default-scheduler
+      securityContext: {}
+      terminationGracePeriodSeconds: 30
+      volumes:
+        - configMap:
+            defaultMode: 420
+            name: phalcon-nginx-config
+          name: nginx-config-volume
+        - emptyDir: {}
+          name: shared-assets
+        - name: uploads-volume
+          persistentVolumeClaim:
+            claimName: platform-manager-pvc
+        - configMap:
+            defaultMode: 420
+            name: php-session-config
+          name: php-session-volume
+status:
+  availableReplicas: 1
+  conditions:
+    - lastTransitionTime: "2026-12-01T15:01:51Z"
+      lastUpdateTime: "2026-12-01T15:01:51Z"
+      message: Deployment has minimum availability.
+      reason: MinimumReplicasAvailable
+      status: "True"
+      type: Available
+    - lastTransitionTime: "2026-11-26T07:02:17Z"
+      lastUpdateTime: "2026-12-01T15:01:51Z"
+      message: ReplicaSet "platform-manager-phalcon-php-6686b5945b" has successfully
+        progressed.
+      reason: NewReplicaSetAvailable
+      status: "True"
+      type: Progressing
+  observedGeneration: 6
+  readyReplicas: 1
+  replicas: 1
+  updatedReplicas: 1

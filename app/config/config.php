@@ -90,4 +90,17 @@ return new \Phalcon\Config\Config([
         'redirect_uri'  => getenv('KEYCLOAK_REDIRECT_URI') ?: '',
     ],
 
+    // Zitadel SSO — parallel OIDC provider. When enabled AND fully configured
+    // it wins over Keycloak (see OidcProviderFactory); Keycloak stays as the
+    // rollback path. `domain` is the full external URL incl. scheme, no path —
+    // e.g. https://my-dev-instance-abuont.au1.zitadel.cloud
+    'zitadel' => [
+        'enabled'       => filter_var(getenv('ZITADEL_ENABLED') ?: 'false', FILTER_VALIDATE_BOOLEAN),
+        'domain'        => getenv('ZITADEL_DOMAIN') ?: '',
+        'project_id'    => getenv('ZITADEL_PROJECT_ID') ?: '',
+        'client_id'     => getenv('ZITADEL_CLIENT_ID') ?: '',
+        'client_secret' => getenv('ZITADEL_CLIENT_SECRET') ?: '',
+        'redirect_uri'  => getenv('ZITADEL_REDIRECT_URI') ?: '',
+    ],
+
 ]);

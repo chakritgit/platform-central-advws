@@ -37,7 +37,7 @@ class LoginController extends Controller
         $returnUrl = $this->request->getQuery('returnUrl', 'string');
         $this->session->set('returnUrl', $returnUrl);
         $this->view->setVar('returnUrl', $returnUrl);
-        $this->view->setVar('keycloakEnabled', (bool) ($this->config->keycloak->enabled ?? false));
+        $this->view->setVar('ssoEnabled', (new OidcProviderFactory($this->config))->provider() !== null);
 
         // Pass to view
         // $this->view->setVars([
@@ -275,19 +275,15 @@ class LoginController extends Controller
 
     public function logoutAction()
     {
-        // SSO sessions sign out of Keycloak too (end_session endpoint).
+        // SSO sessions sign out of the IdP too (end_session endpoint).
         $idToken = $this->session->get('sso_id_token');
         $this->session->destroy();
 
-        $kc = $this->config->keycloak ?? null;
-        if ($idToken && $kc && ($kc->enabled ?? false)) {
+        $provider = (new OidcProviderFactory($this->config))->provider();
+        if ($idToken && $provider) {
             $postLogout = $this->request->getScheme() . '://'
                 . $this->request->getHttpHost() . '/';
-            $url = rtrim($kc->base_url, '/') . '/realms/' . $kc->realm
-                . '/protocol/openid-connect/logout'
-                . '?id_token_hint=' . urlencode($idToken)
-                . '&post_logout_redirect_uri=' . urlencode($postLogout);
-            return $this->response->redirect($url, true);
+            return $this->response->redirect($provider->logoutUrl($idToken, $postLogout), true);
         }
 
         $this->response->redirect('/');

@@ -47,7 +47,7 @@
                 </div>
             </form>
 
-            {% if keycloakEnabled is defined and keycloakEnabled %}
+            {% if ssoEnabled is defined and ssoEnabled %}
             <!-- Divider -->
             <div class="mt-6">
                 <div class="relative">
