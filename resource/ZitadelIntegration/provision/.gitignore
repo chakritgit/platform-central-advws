@@ -6,4 +6,4 @@
 bootstrap/
 
 # provisioning.sh output: client id/secret, project id, test user ids
-provisioning-output.env
+provisioning-output*.env

@@ -44,6 +44,28 @@ bash provision.sh           # automated org/project/roles/app/users
 Then copy the values from `provisioning-output.env` into the project root `.env`
 and the `app` service environment in the project `docker-compose.yml`.
 
+### Satellite / one-off provisioning
+
+The script defaults to the full Platform Central development setup (production
+client, localhost client, and test users). Satellite projects can reuse the same
+idempotent machinery with environment overrides. For example, the production-only
+`hr` project/client is provisioned without test users as:
+
+```bash
+ZITADEL_BASE_URL=https://<instance>.zitadel.cloud \
+ZITADEL_PROJECT_NAME=hr \
+ZITADEL_PROD_APP_NAME=hr \
+PROD_APP_BASE_URL=https://hr.advws.com \
+PROVISION_DEV_APP=false \
+PROVISION_TEST_USERS=false \
+OUTPUT_FILE=./provisioning-output-hr.env \
+bash provision.sh
+```
+
+Set `ZITADEL_SERVICE_PAT` in the environment or in the git-ignored local `.env`
+before running against Zitadel Cloud. Generated `provisioning-output*.env` files
+contain client secrets and must never be committed.
+
 ### Console login
 
 `zitadel-admin@zitadel.host.docker.internal` — password is `ZITADEL_ADMIN_PASSWORD`
