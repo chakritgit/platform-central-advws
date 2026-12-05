@@ -339,6 +339,10 @@ class SysAdminController extends Controller
 
         // Wipe the tenant from every satellite's peer directory.
         $this->di->get('tenantSyncService')->purgePeerDirectory((string) $tenant['public_id']);
+        $zitadelOrgErrors = $this->di->get('tenantSyncService')->syncZitadelOrgDirectories();
+        if ($zitadelOrgErrors !== []) {
+            $this->flashSession->error($this->locale->t('sysadmin.flash.zitadel_org_sync_failed', ['error' => implode('; ', $zitadelOrgErrors)]));
+        }
 
         $this->flashSession->success($this->locale->t('sysadmin.flash.tenant_deleted'));
         return $this->response->redirect('/sysadmin/tenants');
@@ -379,6 +383,10 @@ class SysAdminController extends Controller
         // Re-publish the peer directory only when satellite membership changed.
         if (TenantSystemLinks::isSatelliteSystem($system)) {
             $this->di->get('tenantSyncService')->syncPeerDirectory($id);
+        }
+        $zitadelOrgErrors = $this->di->get('tenantSyncService')->syncZitadelOrgDirectories();
+        if ($zitadelOrgErrors !== []) {
+            $this->flashSession->error($this->locale->t('sysadmin.flash.zitadel_org_sync_failed', ['error' => implode('; ', $zitadelOrgErrors)]));
         }
 
         $this->flashSession->success($this->locale->t('sysadmin.flash.link_saved'));
@@ -434,6 +442,10 @@ class SysAdminController extends Controller
         // Re-publish only when the removed link affected satellite membership.
         if ($link && TenantSystemLinks::isSatelliteSystem((string) $link['system'])) {
             $this->di->get('tenantSyncService')->syncPeerDirectory($id);
+        }
+        $zitadelOrgErrors = $this->di->get('tenantSyncService')->syncZitadelOrgDirectories();
+        if ($zitadelOrgErrors !== []) {
+            $this->flashSession->error($this->locale->t('sysadmin.flash.zitadel_org_sync_failed', ['error' => implode('; ', $zitadelOrgErrors)]));
         }
 
         $this->flashSession->success($this->locale->t('sysadmin.flash.link_deleted'));
@@ -830,6 +842,9 @@ class SysAdminController extends Controller
             return $this->jsonResponse(false, $this->locale->t('flash.error'));
         }
 
+        $this->di->get('tenantSyncService')->purgePeerDirectory((string) $tenant['public_id']);
+        $this->di->get('tenantSyncService')->syncZitadelOrgDirectories();
+
         return $this->jsonResponse(true, $this->locale->t('sysadmin.flash.tenant_deleted'));
     }
 
@@ -1034,6 +1049,9 @@ class SysAdminController extends Controller
 
         foreach ($this->di->get('tenantSyncService')->syncPeerDirectory($tenantId) as $err) {
             $errors[] = "peers: {$err}";
+        }
+        foreach ($this->di->get('tenantSyncService')->syncZitadelOrgDirectories() as $err) {
+            $errors[] = "zitadel orgs: {$err}";
         }
         return $errors;
     }
