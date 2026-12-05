@@ -1,6 +1,6 @@
 # Design — Federated SSO for Satellites & Multi-Tenancy
 
-Status: **Stage 2 implementation in progress** (org-to-tenant mapping sync and HR org-aware login implemented 2026-12-06; deployment and end-to-end validation pending).
+Status: **Stage 2 partially validated** (org-to-tenant mapping sync and HR org-aware login implemented and deployed 2026-12-06; single-tenant production login validated 2026-12-06; multi-tenant picker/isolation validation pending).
 Depends on: `01-Implementation-Plan.md` (platform-central SSO, completed for the sandbox).
 First satellite candidate: **hr.advws.com**.
 
@@ -59,6 +59,9 @@ each satellite database. Platform Central rebuilds it authoritatively from
 `remote_public_id`, the Zitadel organization ID, the organization display name,
 and the sync timestamp. A dedicated table is used instead of `tenant_peers` so
 identity mappings cannot be mistaken for satellite-to-satellite discovery rows.
+The DDL must pin `COLLATE=utf8mb4_unicode_ci` — MySQL 8 otherwise applies its
+`uca1400_ai_ci` server default, which cannot join against the satellites'
+existing `utf8mb4_unicode_ci` tables (production incident 2026-12-06).
 
 ---
 
@@ -289,7 +292,7 @@ never creates satellite access — worst case a user exists but can do nothing.
 | Stage | Content | Exit criteria |
 |---|---|---|
 | 1 | hr.advws.com as federated OIDC client, **single tenant** (users in org `advws`), **scope: `admin_users` only** | implemented and first production login validated 2026-12-06; logout/deep-link negative-path matrix still open |
-| 2 | Org-per-tenant model: tenant orgs, project grants, tenant resolution per §2.3, tenant picker | implementation slice complete 2026-12-06; multi-tenant deployment and isolation validation pending |
+| 2 | Org-per-tenant model: tenant orgs, project grants, tenant resolution per §2.3, tenant picker | single-tenant production path validated 2026-12-06 (org-scoped grant → replicated mapping → correct tenant); multi-tenant picker, deep-link, and cross-tenant isolation validation pending — needs a second tenant org |
 | 3 | Tenants-page provisioning automation (§4) + portal launchpad for staff | Add-SSO-user flow end-to-end from the UI; deprovisioning verified |
 | 4 | Hardening: scoped machine credential, back-channel logout evaluation, second satellite onboarded as template validation | Checklist TBD when we get here |
 | later | Employee-portal SSO (the `employees` population — every worker of every tenant) | explicitly out of v1 scope — same mechanism, much larger wave |
