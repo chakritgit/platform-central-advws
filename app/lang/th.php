@@ -744,6 +744,7 @@ return [
     'sysadmin.flash.link_not_found' => 'ไม่พบการเชื่อมระบบ',
     'sysadmin.flash.link_synced' => 'ซิงก์ผู้เช่าไปยัง %system% แล้ว',
     'sysadmin.flash.link_sync_failed' => 'บันทึกการเชื่อมแล้ว แต่ซิงก์ล้มเหลว: %error%',
+    'sysadmin.flash.zitadel_org_sync_failed' => 'ซิงก์การแมปองค์กร Zitadel ล้มเหลว: %error%',
     'sysadmin.flash.links_resync_failed' => 'บันทึกผู้เช่าแล้ว แต่ซิงก์การเชื่อมล้มเหลว %n% รายการ',
     'sysadmin.links.sync_now' => 'ซิงก์ตอนนี้',
     'sysadmin.links.provision_title' => 'ระบบภายนอก',

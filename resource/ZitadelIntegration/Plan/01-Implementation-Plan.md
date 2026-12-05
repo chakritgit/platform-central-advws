@@ -1,5 +1,13 @@
 # Zitadel Integration — Implementation Plan
 
+> **Status 2026-12-05: Phase 1 live in production and verified.** Login round-trip
+> through the Zitadel Cloud sandbox works end-to-end at
+> `https://platform-manager.advws.com`; JIT provisioning and role mapping proven with
+> real rows. Phase 2 closed as *unnecessary* (see below). Platform Central is an
+> **internal staff-only control plane** — remaining validation items are descoped as
+> low-stakes; the migration mechanism they were meant to prove will be exercised for
+> real in the hr.advws.com integration (doc 02), where actual users exist.
+
 ## Goal
 
 Replace (or initially parallel-run) Keycloak with Zitadel as the OIDC provider for
@@ -172,6 +180,18 @@ Add `PROVIDER_ZITADEL = 'zitadel'` constant. Decide per 1.3 whether
 
 ## Phase 2 — Data prep and user migration
 
+> **CLOSED 2026-12-05 as unnecessary.** Verified against the live central database:
+> the `admin_users` table contains zero `auth_provider='sso'` rows — Keycloak was
+> only ever planned, never deployed anywhere, so there is nothing to rewrite. Live
+> schema matches expectations (`auth_provider varchar(20)`, `sso_subject` present).
+> The user base is two rows total (internal staff platform); remaining `local` rows
+> link themselves on first Zitadel login, or JIT if the email doesn't match. No
+> action taken; the SQL below is kept for reference only.
+>
+> The email-link migration path is **deliberately unverified here** — platform-manager
+> is internal-only, so the proof is deferred to the hr.advws.com integration where
+> real existing users depend on it (doc 02 §6).
+
 No destructive schema change is needed:
 
 - `admin_users.auth_provider` `varchar(20)` — fits `'zitadel'`. **Confirm the live DB
@@ -240,21 +260,25 @@ user can log in with the expected role.
    keeping keycloak enabled-but-shadowed is harmless since zitadel wins in the factory).
 4. Validation matrix:
 
-| Check | Method |
-|-------|--------|
-| super-admin login → `Super Admin` role | manual login, inspect `session`/`admin_users` |
-| admin login → `Admin` | manual |
-| member login → `Member` | manual |
-| role source is verified | confirm roles are read from `getVerifiedClaims()`/userinfo — grep the merged code for `getAccessTokenPayload` in the role path; there must be no usage for authorization |
-| unverified-email user cannot link | create a Zitadel user with unverified email matching an existing account → login must not link the existing row |
-| grantless user | blocked at Zitadel (D4) or default role — confirm matches decision |
-| deep-link `?returnUrl=` round-trip | access protected page unauthenticated |
-| logout → lands on `/`, Zitadel session ended | second login must re-prompt credentials |
-| JIT provision of a brand-new user | create in Zitadel only, first login creates row |
-| email-link of pre-existing local row | no duplicate user created |
-| SysAdmin portal (`/sysadmin/login`) unaffected | regression — it is a separate flow |
+| Check | Method | Result 2026-12-05 |
+|-------|--------|-------------------|
+| super-admin login → `Super Admin` role | manual login, inspect `session`/`admin_users` | partially — `super-admin` grant login succeeded; role value not row-verified |
+| admin login → `Admin` | manual | **verified** — `staff1` JIT row created with role `Admin` |
+| member login → `Member` | manual | unverified — descoped (internal tool) |
+| role source is verified | confirm roles are read from `getVerifiedClaims()`/userinfo — grep the merged code for `getAccessTokenPayload` in the role path; there must be no usage for authorization | **verified by code review** — ZitadelOidcProvider reads only verified claims/userinfo |
+| unverified-email user cannot link | create a Zitadel user with unverified email matching an existing account → login must not link the existing row | unverified — descoped; guard exists in code |
+| grantless user | blocked at Zitadel (D4) or default role — confirm matches decision | **verified** — instance-owner account without grant: "Unknown error occurred" at IdP, never reached the app |
+| deep-link `?returnUrl=` round-trip | access protected page unauthenticated | **verified implicitly** — unauthenticated access auto-redirects to `/sso/login` (IndexController) |
+| logout → lands on `/`, Zitadel session ended | second login must re-prompt credentials | **unverified — outstanding low-stakes item**; note: post-logout `/` immediately re-enters `/sso/login`, so a surviving IdP session makes logout appear cosmetic |
+| JIT provision of a brand-new user | create in Zitadel only, first login creates row | **verified** — `staff1@advws.example.com` row created, `auth_provider='zitadel'`, `sso_subject` linked |
+| email-link of pre-existing local row | no duplicate user created | unverified — **descoped**, proof deferred to hr.advws.com where it matters |
+| SysAdmin portal (`/sysadmin/login`) unaffected | regression — it is a separate flow | **verified** — separate `SysLoginController` password flow, untouched |
 
 5. Monitor for one week; then retire Keycloak config and infra in a follow-up change.
+   **Note:** Keycloak never ran in production — "retirement" is deleting dead config,
+   not infra. Password login was already hard-disabled (`LoginController::initialize`
+   404s everything except logout) before this project began; the login page and the
+   `ssoEnabled` view var are unreachable dead code — cleanup candidate, harmless.
 
 ## Rollback plan
 

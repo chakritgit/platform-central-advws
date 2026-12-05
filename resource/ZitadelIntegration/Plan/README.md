@@ -9,16 +9,27 @@ provider for Platform Central. It is written against the knowledge base in
 
 | File | Purpose |
 |------|---------|
-| `01-Implementation-Plan.md` | Full phased plan: decisions, file-by-file changes, verification, rollback |
+| `01-Implementation-Plan.md` | Platform-central SSO plan: decisions, file-by-file changes, verification, rollback |
+| `02-Satellite-Federated-SSO-and-Multi-Tenancy.md` | Design contract for satellite SSO (hr.advws.com first): org-per-tenant model, claim contract, provisioning flow |
 
 ## Status tracker
 
 | Phase | State |
 |-------|-------|
-| 0 — Pre-decisions & Zitadel provisioning | in progress — decisions taken (self-hosted, parallel providers, Option A tenancy); provisioning automation built in `../provision/`, awaiting a Docker host to execute |
-| 1 — Codebase integration (login/logout) | pending |
-| 2 — Data prep & user migration | pending |
-| 3 — Provisioning automation (Management API) | partially delivered — `../provision/provision.sh` automates initial setup; runtime provisioning service still pending |
-| 4 — Cutover & validation | pending |
+| 0 — Pre-decisions & Zitadel provisioning | done (sandbox) — decisions confirmed 2026-12-05 (D2: Option A single-org first, D4: authz check ON, role mapping locked); cloud sandbox provisioned: org `402589569561720551`, project `402589570534800067`, apps + test users; self-hosted k8s manifests ready in `../provision/k8s/`, deferred |
+| 1 — Codebase integration (login/logout) | done — provider abstraction + controller refactor implemented; end-to-end login verified against the cloud sandbox in production 2026-12-05 |
+| 2 — Data prep & user migration | **closed as unnecessary 2026-12-05** — verified zero legacy `auth_provider='sso'` rows in live DB (Keycloak never deployed); user base is 2 staff rows that self-link/JIT; email-link proof deferred to hr.advws.com where real users exist |
+| 3 — Provisioning automation (Management API) | partially delivered — `../provision/provision.sh` automates initial setup; runtime provisioning service still pending (see doc 02 §4) — becomes critical-path for satellite rollout |
+| 4 — Cutover & validation | **substantially verified 2026-12-05** — JIT provisioning, role mapping, grantless-user rejection, verified-claims role source all confirmed in production (see validation matrix in doc 01); logout round-trip and member-role login unverified but descoped — platform-manager is internal staff-only |
+| Satellites — federated SSO & multi-tenancy | Stage 1 implemented in hr.advws.com and first production SSO login validated 2026-12-06; Stage 2 implementation slice complete 2026-12-06 (central `tenant_zitadel_orgs` replication + HR org-aware tenant resolution/picker, rollout-gated by `ZITADEL_ORG_TENANCY_ENABLED`); remaining: provision tenant orgs/project grants, replicate mappings, enable the flag, and validate multi-tenant isolation; Stage 3 provisioning automation still pending |
+
+## Architectural framing (confirmed 2026-12-05)
+
+- **platform-manager.advws.com = internal control plane**, staff-only. Its SSO is
+  convenience; its strategic role is tenant lifecycle + Zitadel provisioning
+  automation (`tenant_system_links` + Management API service).
+- **Satellites (hr.advws.com, …) = customer-facing products.** Multi-tenancy,
+  migration of existing users, and subscription enforcement all live there. Customer
+  users never touch platform-manager — satellite-first entry, no exceptions.
 
 Update this table as phases complete.
