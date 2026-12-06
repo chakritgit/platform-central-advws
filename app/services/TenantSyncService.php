@@ -36,6 +36,16 @@ class TenantSyncService extends Injectable
             KEY `idx_system_remote` (`system`, `remote_public_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
 
+    private const ZITADEL_ORG_TABLE_DDL =
+        "CREATE TABLE IF NOT EXISTS `tenant_zitadel_orgs` (
+            `tenant_public_id` varchar(64) NOT NULL,
+            `zitadel_org_id` varchar(64) NOT NULL,
+            `org_name` varchar(255) DEFAULT NULL,
+            `synced_at` datetime DEFAULT NULL,
+            PRIMARY KEY (`tenant_public_id`, `zitadel_org_id`),
+            KEY `idx_zitadel_org` (`zitadel_org_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
+
     private const COLUMN_MAP = [
         'adc'         => ['key' => 'public_id', 'cols' => ['public_id', 'name', 'slug', 'status', 'plan', 'billing_email']],
         'adapter-crm' => ['key' => 'public_id', 'cols' => ['public_id', 'name', 'slug', 'status', 'plan', 'billing_email']],
@@ -51,6 +61,8 @@ class TenantSyncService extends Injectable
 
     /** @var array<string,bool> satellite systems whose tenant_peers table was ensured this run */
     private array $peerTableEnsured = [];
+
+    private array $zitadelOrgTableEnsured = [];
 
     /**
      * Upsert the tenant row in the satellite database for one link and
@@ -268,6 +280,69 @@ class TenantSyncService extends Injectable
         return $errors;
     }
 
+    public function syncZitadelOrgDirectories(): array
+    {
+        $satelliteSystems = TenantSystemLinks::SATELLITE_SYSTEMS;
+        $systemPlaceholders = [];
+        $bind = [
+            'unlinked_z' => TenantSystemLinks::SYNC_UNLINKED,
+            'unlinked_s' => TenantSystemLinks::SYNC_UNLINKED,
+        ];
+        foreach (array_values($satelliteSystems) as $index => $system) {
+            $systemPlaceholders[] = ':system_' . $index;
+            $bind['system_' . $index] = $system;
+        }
+        $placeholders = implode(',', $systemPlaceholders);
+
+        $rows = $this->db->fetchAll(
+            "SELECT z.remote_public_id AS zitadel_org_id, z.remote_name AS org_name, " .
+            "s.system AS satellite_system, s.remote_public_id AS satellite_tenant_public_id " .
+            "FROM tenant_system_links z " .
+            "JOIN tenant_system_links s ON s.tenant_id = z.tenant_id " .
+            "WHERE z.system = 'zitadel' " .
+            "AND z.sync_status != :unlinked_z " .
+            "AND s.sync_status != :unlinked_s " .
+            "AND s.system IN ({$placeholders}) " .
+            "ORDER BY s.system, z.remote_public_id",
+            DbEnum::FETCH_ASSOC,
+            $bind
+        );
+
+        $rowsBySystem = [];
+        foreach ($rows as $row) {
+            $rowsBySystem[(string) $row['satellite_system']][] = $row;
+        }
+
+        $errors = [];
+        foreach (self::COLUMN_MAP as $system => $_map) {
+            try {
+                $db = $this->zitadelOrgDb($system);
+                if ($db === null) {
+                    continue;
+                }
+
+                $db->execute("DELETE FROM `tenant_zitadel_orgs`");
+                foreach ($rowsBySystem[$system] ?? [] as $row) {
+                    $db->execute(
+                        "INSERT INTO `tenant_zitadel_orgs` " .
+                        "(`tenant_public_id`, `zitadel_org_id`, `org_name`, `synced_at`) " .
+                        "VALUES (:t, :z, :n, NOW()) " .
+                        "ON DUPLICATE KEY UPDATE `org_name` = VALUES(`org_name`), `synced_at` = NOW()",
+                        [
+                            't' => (string) $row['satellite_tenant_public_id'],
+                            'z' => (string) $row['zitadel_org_id'],
+                            'n' => $row['org_name'],
+                        ]
+                    );
+                }
+            } catch (\Throwable $e) {
+                $errors[] = "{$system}: {$e->getMessage()}";
+            }
+        }
+
+        return $errors;
+    }
+
     /**
      * Remove a tenant's rows from every satellite's peer directory — used
      * when the tenant itself is deleted (no link set remains to rebuild).
@@ -336,6 +411,10 @@ class TenantSyncService extends Injectable
             }
         }
 
+        foreach ($this->syncZitadelOrgDirectories() as $err) {
+            $out['errors'][] = "zitadel orgs: {$err}";
+        }
+
         foreach (self::COLUMN_MAP as $system => $map) {
             $dbName = $this->remoteDbName($system);
             if ($dbName === '') {
@@ -399,6 +478,26 @@ class TenantSyncService extends Injectable
                 $db->execute(self::PEER_TABLE_DDL);
             }
             $this->peerTableEnsured[$system] = true;
+        }
+        return $db;
+    }
+
+    private function zitadelOrgDb(string $system): ?\Phalcon\Db\Adapter\Pdo\Mysql
+    {
+        $dbName = $this->remoteDbName($system);
+        if ($dbName === '') {
+            return null;
+        }
+        $db = $this->remoteDb($system, $dbName);
+        if (!isset($this->zitadelOrgTableEnsured[$system])) {
+            $exists = $db->fetchOne(
+                "SHOW TABLES LIKE 'tenant_zitadel_orgs'",
+                DbEnum::FETCH_NUM
+            );
+            if (!$exists) {
+                $db->execute(self::ZITADEL_ORG_TABLE_DDL);
+            }
+            $this->zitadelOrgTableEnsured[$system] = true;
         }
         return $db;
     }

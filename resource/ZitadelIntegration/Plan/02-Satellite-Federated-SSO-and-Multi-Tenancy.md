@@ -1,6 +1,6 @@
 # Design — Federated SSO for Satellites & Multi-Tenancy
 
-Status: **design approved in principle** (2026-12-05), pending staged implementation.
+Status: **Stage 2 partially validated** (org-to-tenant mapping sync and HR org-aware login implemented and deployed 2026-12-06; single-tenant production login validated 2026-12-06; multi-tenant picker/isolation validation pending).
 Depends on: `01-Implementation-Plan.md` (platform-central SSO, completed for the sandbox).
 First satellite candidate: **hr.advws.com**.
 
@@ -18,16 +18,16 @@ Central tenants page, and the staged rollout.
 | Domain concept | Zitadel construct | Example |
 |---|---|---|
 | Platform operator (ADVWS) | Organization `advws` — owns all projects | existing |
-| Satellite application | **Project per satellite** in org `advws`, each with its own OIDC client(s) and satellite-specific role keys | project `hr`, roles `hr-admin`, `hr-staff` |
+| Satellite application | **Project per satellite** in org `advws`, each with its own OIDC client(s) and coarse bootstrap role keys | project `hr`, roles `super-admin`, `admin`, `member` |
 | Tenant (customer company) | **Organization per tenant** | org `acme-corp` |
 | "Tenant X subscribes to satellite S" | **Project grant** — project S granted to tenant X's org | `hr` → `acme-corp` |
-| "User U is role R at tenant X" | **User grant** — user U gets role R within the scope of tenant X's project grant | somchai → `hr-admin` @ acme-corp |
+| "User U is role R at tenant X" | **User grant** — user U gets role R within the scope of tenant X's project grant | somchai → `admin` @ acme-corp |
 | Platform Central itself | Project `platform-central` (existing) — platform staff only | existing |
 
-Role keys are namespaced per satellite project (`hr-admin` in project `hr`,
-`notif-admin` in project `central-notification`) so satellites never share role
-vocabularies accidentally. Role keys are immutable once created — choose them in
-the satellite's integration spec before provisioning.
+Role keys use the coarse bootstrap vocabulary `super-admin`/`admin`/`member`.
+The same keys may exist in multiple satellite projects because Zitadel projects
+are separate role namespaces; hr.advws.com's finer-grained RBAC remains internal
+to the satellite (see §2.2a).
 
 ### 1.2 User populations — keep them separate
 
@@ -52,6 +52,16 @@ tenant_system_links row:  system='zitadel', remote_public_id=<zitadel org id>,
 This is what migration `001_tenant_system_links_zitadel_metadata.sql` prepared.
 Satellites resolve token org IDs to tenant public IDs through a synced copy of
 this mapping (see §5 — satellites never call the Zitadel Management API themselves).
+
+The implemented replicated copy is a dedicated `tenant_zitadel_orgs` table in
+each satellite database. Platform Central rebuilds it authoritatively from
+`tenant_system_links`: each row contains the target satellite's tenant
+`remote_public_id`, the Zitadel organization ID, the organization display name,
+and the sync timestamp. A dedicated table is used instead of `tenant_peers` so
+identity mappings cannot be mistaken for satellite-to-satellite discovery rows.
+The DDL must pin `COLLATE=utf8mb4_unicode_ci` — MySQL 8 otherwise applies its
+`uca1400_ai_ci` server default, which cannot join against the satellites'
+existing `utf8mb4_unicode_ci` tables (production incident 2026-12-06).
 
 ---
 
@@ -115,8 +125,8 @@ The org-scoped role claim in the verified ID token:
 
 ```json
 "urn:zitadel:iam:org:project:<hr-project-id>:roles": {
-  "hr-admin": { "402600111222333444": "acme-corp.advws.com" },
-  "hr-staff": {
+  "admin": { "402600111222333444": "acme-corp.advws.com" },
+  "member": {
     "402600111222333444": "acme-corp.advws.com",
     "402600555666777888": "advws-plc.advws.com"
   }
@@ -129,9 +139,9 @@ The satellite MUST implement:
 1. Extract the project-scoped role claim for ITS OWN project id
    (fallback to the generic urn:zitadel:iam:org:project:roles claim).
 2. Build the inverse map:  orgId → set of role keys the user holds in that org.
-3. Resolve each orgId to a tenant via the synced tenant_system_links mapping
-   (zitadel org id → tenant public id). Orgs without a mapping row are IGNORED
-   (they concern other platforms/environments).
+3. Resolve each orgId to a tenant via the synced `tenant_zitadel_orgs` mapping
+   table (zitadel org id → tenant public id). Orgs without a mapping row are
+   IGNORED (they concern other platforms/environments).
 4. If exactly one tenant resolves → establish session with that tenant context.
    If several → tenant picker (see §3.3). If none → reject login
    ("not provisioned for any tenant").
@@ -139,9 +149,11 @@ The satellite MUST implement:
    Zitadel does NOT enforce row-level isolation; that remains application code.
 ```
 
-Role semantics inside the satellite use only the role keys valid *for the active
-tenant* — a user who is `hr-admin` at tenant A but `hr-staff` at tenant B gets
-admin rights only while operating in tenant A's context.
+Role claims are evaluated per active tenant for access and tenant scoping. They
+do not reassert permissions after first login: satellite-internal RBAC remains
+authoritative (§2.2a). When provisioning/bootstrap is implemented in Stage 3,
+only the coarse role keys valid for the relevant tenant may seed the initial
+satellite role assignment.
 
 ### 2.4 Logout semantics (honest limitations)
 
@@ -279,8 +291,8 @@ never creates satellite access — worst case a user exists but can do nothing.
 
 | Stage | Content | Exit criteria |
 |---|---|---|
-| 1 | hr.advws.com as federated OIDC client, **single tenant** (users in org `advws`), **scope: `admin_users` only** | Full login round-trip; bootstrap role applied once; logout correct |
-| 2 | Org-per-tenant model: tenant orgs, project grants, tenant resolution per §2.3, tenant picker | Multi-tenant user sees correct per-tenant roles; cross-tenant data isolation verified by tests |
+| 1 | hr.advws.com as federated OIDC client, **single tenant** (users in org `advws`), **scope: `admin_users` only** | implemented and first production login validated 2026-12-06; logout/deep-link negative-path matrix still open |
+| 2 | Org-per-tenant model: tenant orgs, project grants, tenant resolution per §2.3, tenant picker | single-tenant production path validated 2026-12-06 (org-scoped grant → replicated mapping → correct tenant); multi-tenant picker, deep-link, and cross-tenant isolation validation pending — needs a second tenant org |
 | 3 | Tenants-page provisioning automation (§4) + portal launchpad for staff | Add-SSO-user flow end-to-end from the UI; deprovisioning verified |
 | 4 | Hardening: scoped machine credential, back-channel logout evaluation, second satellite onboarded as template validation | Checklist TBD when we get here |
 | later | Employee-portal SSO (the `employees` population — every worker of every tenant) | explicitly out of v1 scope — same mechanism, much larger wave |

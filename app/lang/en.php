@@ -765,6 +765,7 @@ return [
     'sysadmin.flash.link_not_found' => 'System link not found.',
     'sysadmin.flash.link_synced' => 'Tenant synced to %system%.',
     'sysadmin.flash.link_sync_failed' => 'Link saved, but sync failed: %error%',
+    'sysadmin.flash.zitadel_org_sync_failed' => 'Zitadel organization mapping sync failed: %error%',
     'sysadmin.flash.links_resync_failed' => 'Tenant saved, but %n% link(s) failed to re-sync.',
     'sysadmin.links.sync_now' => 'Sync now',
     'sysadmin.links.provision_title' => 'Satellite Systems',
