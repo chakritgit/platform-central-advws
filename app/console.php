@@ -68,6 +68,10 @@ $di->setShared('tenantLinkService', function () {
     return new TenantLinkService();
 });
 
+$di->setShared('zitadelProvisioningService', function () {
+    return new ZitadelProvisioningService();
+});
+
 
 // Register the application
 $console = new Console($di);
