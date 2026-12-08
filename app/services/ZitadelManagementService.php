@@ -100,7 +100,8 @@ class ZitadelManagementService
         $lines = [];
         foreach ($this->plannedCalls as $call) {
             $body = $call['body'] === [] ? '' : ' ' . json_encode($call['body'], JSON_UNESCAPED_SLASHES);
-            $lines[] = $call['method'] . ' ' . $call['path'] . $body;
+            $org = $call['orgContextId'] !== '' ? ' [org: ' . $call['orgContextId'] . ']' : ' [org: instance]';
+            $lines[] = $call['method'] . ' ' . $call['path'] . $body . $org;
         }
         return $lines;
     }
@@ -161,8 +162,7 @@ class ZitadelManagementService
 
     public function findOrgByName(string $name): ?array
     {
-        $response = $this->request('POST', '/admin/v1/orgs/_search', [
-            'query' => ['offset' => '0', 'limit' => 10, 'asc' => true],
+        $rows = $this->pagedSearch('/admin/v1/orgs/_search', [
             'queries' => [[
                 'nameQuery' => [
                     'name' => $name,
@@ -171,7 +171,7 @@ class ZitadelManagementService
             ]],
         ]);
 
-        foreach ($this->resultRows($response) as $org) {
+        foreach ($rows as $org) {
             if (($org['name'] ?? null) === $name) {
                 return $org;
             }
@@ -181,14 +181,13 @@ class ZitadelManagementService
 
     public function findOrgById(string $id): ?array
     {
-        $response = $this->request('POST', '/admin/v1/orgs/_search', [
-            'query' => ['offset' => '0', 'limit' => 2, 'asc' => true],
+        $rows = $this->pagedSearch('/admin/v1/orgs/_search', [
             'queries' => [[
                 'idQuery' => ['id' => $id],
             ]],
         ]);
 
-        foreach ($this->resultRows($response) as $org) {
+        foreach ($rows as $org) {
             if ((string) ($org['id'] ?? '') === $id) {
                 return $org;
             }
@@ -232,17 +231,16 @@ class ZitadelManagementService
 
     public function findProjectByName(string $name): ?array
     {
-        $response = $this->request('POST', '/management/v1/projects/_search', [
-            'query' => ['offset' => '0', 'limit' => 10, 'asc' => true],
+        $rows = $this->pagedSearch('/management/v1/projects/_search', [
             'queries' => [[
                 'nameQuery' => [
                     'name' => $name,
                     'method' => 'TEXT_QUERY_METHOD_EQUALS',
                 ],
             ]],
-        ], false, true);
+        ], true);
 
-        foreach ($this->resultRows($response) as $project) {
+        foreach ($rows as $project) {
             if (($project['name'] ?? null) === $name) {
                 return $project;
             }
@@ -267,6 +265,11 @@ class ZitadelManagementService
         return null;
     }
 
+    /**
+     * Create a resource/internal project (e.g. notification-hub). WARNING:
+     * never use this for customer-facing satellite projects — satellites
+     * require the enforcement flags enabled by createSatelliteProject().
+     */
     public function createProject(string $name): array
     {
         $response = $this->request('POST', '/management/v1/projects', [
@@ -282,6 +285,34 @@ class ZitadelManagementService
         return $response;
     }
 
+    /**
+     * Create a customer-facing satellite project with the enforcement flags
+     * required by the satellite contract (doc 02 §2.1): roles asserted in
+     * tokens, only authorized users may authenticate, and only orgs holding a
+     * project grant may use it — tenant subscription enforcement at the IdP
+     * boundary. A project created without these flags silently breaks
+     * multi-tenancy, which is why this is a separate method rather than a
+     * parameter on the permissive default.
+     */
+    public function createSatelliteProject(string $name): array
+    {
+        $response = $this->request('POST', '/management/v1/projects', [
+            'name' => $name,
+            'projectRoleAssertion' => true,
+            'projectRoleCheck' => true,
+            'hasProjectCheck' => true,
+        ], true, true);
+
+        if ($this->isDryRunResponse($response)) {
+            return ['id' => 'dry-run-project', 'name' => $name, 'dryRun' => true];
+        }
+        return $response;
+    }
+
+    /**
+     * Find-or-create a resource/internal project. For customer-facing
+     * satellite projects use ensureSatelliteProject() — see createProject().
+     */
     public function ensureProject(string $name): array
     {
         $existing = $this->findProjectByName($name);
@@ -294,6 +325,32 @@ class ZitadelManagementService
         }
 
         $created = $this->createProject($name);
+        return [
+            'id' => self::projectId($created),
+            'created' => true,
+            'project' => $created,
+        ];
+    }
+
+    /**
+     * Find-or-create a customer-facing satellite project with the doc 02
+     * §2.1 enforcement flags. Idempotent on the project NAME; note it does
+     * not reconcile flags on a pre-existing project — verify those in
+     * Console or extend with a drift check when satellite project automation
+     * becomes a Stage 3 reality.
+     */
+    public function ensureSatelliteProject(string $name): array
+    {
+        $existing = $this->findProjectByName($name);
+        if ($existing !== null) {
+            return [
+                'id' => self::projectId($existing),
+                'created' => false,
+                'project' => $existing,
+            ];
+        }
+
+        $created = $this->createSatelliteProject($name);
         return [
             'id' => self::projectId($created),
             'created' => true,
@@ -315,15 +372,11 @@ class ZitadelManagementService
             ]];
         }
 
-        $response = $this->request(
-            'POST',
+        return $this->pagedSearch(
             '/management/v1/projects/' . rawurlencode($projectId) . '/apps/_search',
             $body,
-            false,
             true
         );
-
-        return $this->resultRows($response);
     }
 
     public function findAppByName(string $projectId, string $name): ?array
@@ -436,11 +489,7 @@ class ZitadelManagementService
 
     public function listProjectGrants(string $projectId): array
     {
-        $response = $this->request('POST', '/management/v1/projects/' . rawurlencode($projectId) . '/grants/_search', [
-            'query' => ['offset' => '0', 'limit' => 100, 'asc' => true],
-        ], false, true);
-
-        return $this->resultRows($response);
+        return $this->pagedSearch('/management/v1/projects/' . rawurlencode($projectId) . '/grants/_search', [], true);
     }
 
     public function findProjectGrant(string $projectId, string $orgId): ?array
@@ -503,8 +552,7 @@ class ZitadelManagementService
      */
     public function findUsersByEmail(string $email): array
     {
-        $response = $this->request('POST', '/v2/users', [
-            'query' => ['offset' => '0', 'limit' => 100, 'asc' => true],
+        $rows = $this->pagedSearch('/v2/users', [
             'sortingColumn' => 'USER_FIELD_NAME_EMAIL',
             'queries' => [[
                 'emailQuery' => [
@@ -514,7 +562,6 @@ class ZitadelManagementService
             ]],
         ]);
 
-        $rows = $this->resultRows($response);
         $emailLower = strtolower($email);
         $matches = [];
         foreach ($rows as $row) {
@@ -637,12 +684,9 @@ class ZitadelManagementService
             $queries[] = ['projectIdQuery' => ['projectId' => $projectId]];
         }
 
-        $response = $this->request('POST', '/management/v1/users/grants/_search', [
-            'query' => ['offset' => '0', 'limit' => 100, 'asc' => true],
+        return $this->pagedSearch('/management/v1/users/grants/_search', [
             'queries' => $queries,
-        ], false, true, $orgContextId);
-
-        return $this->resultRows($response);
+        ], true, $orgContextId);
     }
 
     /**
@@ -785,6 +829,14 @@ class ZitadelManagementService
         if (is_int($autoLinking) || (is_string($autoLinking) && ctype_digit($autoLinking))) {
             $autoLinking = $enumMap[(int) $autoLinking] ?? 'AUTO_LINKING_OPTION_UNSPECIFIED';
         }
+        $validLinkingOptions = ['AUTO_LINKING_OPTION_UNSPECIFIED', 'AUTO_LINKING_OPTION_USERNAME', 'AUTO_LINKING_OPTION_EMAIL'];
+        if (!in_array((string) $autoLinking, $validLinkingOptions, true)) {
+            throw new ZitadelApiException(
+                "unrecognized autoLinking value '" . var_export($autoLinking, true) . "' from the API — response shape drift; refusing to pass it into a PUT body.",
+                null,
+                'IDP_OPTIONS_DRIFT'
+            );
+        }
 
         return [
             'isLinkingAllowed' => $bool('isLinkingAllowed', 'is_linking_allowed'),
@@ -827,11 +879,7 @@ class ZitadelManagementService
     public function listLoginPolicyIdpLinks(?string $orgContextId = null): array
     {
         $base = ($orgContextId !== null && $orgContextId !== '') ? '/management/v1' : '/admin/v1';
-        $response = $this->request('POST', $base . '/policies/login/idps/_search', [
-            'query' => ['offset' => '0', 'limit' => 100, 'asc' => true],
-        ], false, false, $orgContextId);
-
-        return $this->resultRows($response);
+        return $this->pagedSearch($base . '/policies/login/idps/_search', [], false, $orgContextId);
     }
 
     /**
@@ -984,11 +1032,18 @@ class ZitadelManagementService
     private function request(string $method, string $path, array $body = [], bool $write = false, bool $useProjectOrgContext = false, ?string $orgContextId = null): array
     {
         if ($this->dryRun && $write) {
+            $effectiveOrgId = '';
+            if ($orgContextId !== null && $orgContextId !== '') {
+                $effectiveOrgId = $orgContextId;
+            } elseif ($useProjectOrgContext && $this->projectOwnerOrgId !== '') {
+                $effectiveOrgId = $this->projectOwnerOrgId;
+            }
             $this->plannedCalls[] = [
                 'method' => $method,
                 'path' => $path,
                 'body' => $this->redactSensitive($body),
                 'orgContext' => $useProjectOrgContext,
+                'orgContextId' => $effectiveOrgId,
             ];
             return ['dryRun' => true];
         }
@@ -1069,6 +1124,41 @@ class ZitadelManagementService
     private function resultRows(array $response): array
     {
         return isset($response['result']) && is_array($response['result']) ? $response['result'] : [];
+    }
+
+    /**
+     * Shared paginated search executor. Zitadel search endpoints are POST
+     * reads with offset/limit pagination; concatenates all pages so callers
+     * never silently truncate at the page size. A hard ceiling guards against
+     * runaway loops — hitting it means pathological data or a broken stop
+     * condition, both of which warrant operator attention rather than
+     * silently incomplete results.
+     */
+    private function pagedSearch(string $path, array $baseBody, bool $useProjectOrgContext = false, ?string $orgContextId = null, int $limit = 100, int $maxPages = 10): array
+    {
+        $rows = [];
+        $offset = 0;
+        for ($page = 0; $page < $maxPages; $page++) {
+            $body = $baseBody;
+            $body['query'] = array_merge(
+                isset($body['query']) && is_array($body['query']) ? $body['query'] : [],
+                ['offset' => (string) $offset, 'limit' => $limit, 'asc' => true]
+            );
+            $response = $this->request('POST', $path, $body, false, $useProjectOrgContext, $orgContextId);
+            $pageRows = $this->resultRows($response);
+            foreach ($pageRows as $row) {
+                $rows[] = $row;
+            }
+            if (count($pageRows) < $limit) {
+                return $rows;
+            }
+            $offset += $limit;
+        }
+        throw new ZitadelApiException(
+            "Zitadel search pagination exceeded the safety ceiling ({$maxPages} pages x {$limit} rows) for {$path} — refusing to silently truncate results.",
+            null,
+            'PAGINATION_CEILING'
+        );
     }
 
     private function isDryRunResponse(array $response): bool

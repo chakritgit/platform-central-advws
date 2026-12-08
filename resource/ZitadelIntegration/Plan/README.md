@@ -13,6 +13,7 @@ provider for Platform Central. It is written against the knowledge base in
 | `02-Satellite-Federated-SSO-and-Multi-Tenancy.md` | Design contract for satellite SSO (hr.advws.com first): org-per-tenant model, claim contract, provisioning flow |
 | `03-Tenants-Action-UI-Improvement-Plan.md` | UI/UX implementation plan for the tenant create/edit screen: overview sidebar, provisioning cards, sync-health display, validation feedback |
 | `04-Stage2-Validation-Automation-Plan.md` | Automation plan for second-tenant Stage 2 validation (org/user/grant fixture provisioning + verification) designed so the API client becomes the Stage 3 core service |
+| `05-Automation-Hardening-Fixes-Plan.md` | Fix plan for the 12 code-review findings in the Stage 2 automation (TLS hardening, satellite project defaults, fixture SQL correctness, pagination, dry-run evidence quality) — prerequisite hardening before Stage 3 production provisioning use |
 
 ## Status tracker
 

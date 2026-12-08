@@ -30,6 +30,15 @@ class ZitadelTask extends Task
 {
     private const LOCAL_HOSTS = ['localhost', '127.0.0.1', 'host.docker.internal'];
 
+    /**
+     * Per-process memoization for resolveIdpOwnership(): a login policy can
+     * link the same IDP in several scopes, and ownership does not change
+     * within one command run. Avoids N+1 template/v2 probes per link.
+     *
+     * @var array<string, array{scope:string,ownerOrgId:string,label:string,warnings:string[]}>
+     */
+    private array $idpOwnershipCache = [];
+
     public function initialize(): void
     {
         // CLI boundary for typed Zitadel API failures: render the transported
@@ -50,7 +59,8 @@ class ZitadelTask extends Task
         echo "  probe                                        connectivity + PAT scope check\n";
         echo "  ensureOrg <name>                             find-or-create org\n";
         echo "  grantProject <project> <orgId> <roles,csv>   grant project to org\n";
-        echo "  ensureProject <name>                          find-or-create project\n";
+        echo "  ensureProject <name>                          find-or-create resource/internal project\n";
+        echo "  ensureSatelliteProject <name>                 find-or-create satellite project (enforcement flags ON)\n";
         echo "  ensureNotificationApp <project> <name> <redirectUri> <postLogoutUri>\n";
         echo "                                                find-or-create public PKCE notification app\n";
         echo "  ensureUser <email> <homeOrgId>               find-or-create human user\n";
@@ -143,6 +153,26 @@ class ZitadelTask extends Task
         $this->printDryRunLog($service);
 
         echo 'RESULT project_id=' . $result['id'] . ' created=' . $this->bool($result['created']) . "\n";
+    }
+
+    /**
+     * Find-or-create a customer-facing satellite project with the doc 02 §2.1
+     * enforcement flags (role assertion, authorized-users-only, granted-orgs-
+     * only). Use this — never ensureProject — for satellite projects.
+     */
+    public function ensureSatelliteProjectAction(): void
+    {
+        [$name] = $this->requireArgs(['project-name']);
+        $service = $this->makeService(true);
+        $this->applyOwnerOrgContext($service);
+
+        $result = $service->ensureSatelliteProject($name);
+        $this->printDryRunLog($service);
+
+        echo 'RESULT project_id=' . $result['id'] . ' created=' . $this->bool($result['created']) . "\n";
+        if ($result['created'] && !isset($this->flags()['dry-run'])) {
+            echo "NOTE verify in Console that role assertion, authorized-users-only, and granted-orgs-only checks are ON.\n";
+        }
     }
 
     public function ensureNotificationAppAction(): void
@@ -618,6 +648,19 @@ class ZitadelTask extends Task
      * @return array{scope:string,ownerOrgId:string,label:string,warnings:string[]}
      */
     private function resolveIdpOwnership(ZitadelManagementService $service, string $idpId): array
+    {
+        if (!isset($this->idpOwnershipCache[$idpId])) {
+            $this->idpOwnershipCache[$idpId] = $this->probeIdpOwnership($service, $idpId);
+        }
+        return $this->idpOwnershipCache[$idpId];
+    }
+
+    /**
+     * Uncached ownership probe backing resolveIdpOwnership().
+     *
+     * @return array{scope:string,ownerOrgId:string,label:string,warnings:string[]}
+     */
+    private function probeIdpOwnership(ZitadelManagementService $service, string $idpId): array
     {
         $warnings = [];
         $instanceTemplate = null;
@@ -1213,6 +1256,20 @@ class ZitadelTask extends Task
             $lines[] = "VALUES (UUID(), " . $this->sqlStr($userDef['name']) . ", " . $this->sqlStr($email) . ", '{$garbageHash}', '{$legacyRole}', 0, 'local', NOW())";
             $lines[] = "ON DUPLICATE KEY UPDATE name = VALUES(name);";
 
+            // Convergent fixture semantics: HR membership state must mirror the
+            // fixture exactly. Rows for this user pointing at tenants NOT in the
+            // expected list are stale (e.g. the nomember persona previously had
+            // one) and must be removed, or re-runs silently drift.
+            $lines[] = "DELETE tum FROM tenant_user_map tum";
+            $lines[] = "JOIN admin_users au ON au.id = tum.admin_user_id";
+            $deleteWhere = "WHERE au.email = " . $this->sqlStr($email);
+            if ($memberships !== []) {
+                $lines[] = "JOIN tenants t ON t.id = tum.tenant_id";
+                $quotedSlugs = implode(', ', array_map(fn($slug) => $this->sqlStr((string) $slug), $memberships));
+                $deleteWhere .= " AND t.slug NOT IN ({$quotedSlugs})";
+            }
+            $lines[] = $deleteWhere . ";";
+
             foreach ($memberships as $slug) {
                 $tenantRole = 'tenant_member';
                 if ((string) $slug === (string) $fixture['tenant']['slug']) {
@@ -1234,7 +1291,11 @@ class ZitadelTask extends Task
             $lines[] = '';
         }
 
-        $outFile = $this->fixtureOutputPath($fixture, 'hr-seed');
+        // In dry-run the artifact is suffixed so it can never be mistaken for
+        // the reviewed production seed file — the SQL is still emitted because
+        // reviewing it is a normal part of dry-run inspection.
+        $kind = isset($this->flags()['dry-run']) ? 'hr-seed-dry-run' : 'hr-seed';
+        $outFile = $this->fixtureOutputPath($fixture, $kind);
         file_put_contents($outFile, implode("\n", $lines));
         return $outFile;
     }
@@ -1257,7 +1318,12 @@ class ZitadelTask extends Task
             $email = $userDef['email'];
             $memberships = $userDef['hrMembership'] ?? [];
             $expect = $memberships === [] ? 'NO tenant_user_map rows' : 'tenant_user_map rows for: ' . implode(', ', $memberships);
+            $expectedCount = count($memberships);
             $lines[] = "-- {$email}: expect admin_users row present, {$expect}";
+            $lines[] = "-- cardinality check: membership_count must be exactly {$expectedCount} (catches stale rows the row listing alone can miss)";
+            $lines[] = "SELECT COUNT(*) AS membership_count, {$expectedCount} AS expected_count";
+            $lines[] = "FROM tenant_user_map tum JOIN admin_users au ON au.id = tum.admin_user_id";
+            $lines[] = "WHERE au.email = " . $this->sqlStr($email) . ";";
             $lines[] = "SELECT au.id, au.email, au.auth_provider, au.sso_subject, tum.tenant_id, t.slug AS tenant_slug, tum.role";
             $lines[] = "FROM admin_users au";
             $lines[] = "LEFT JOIN tenant_user_map tum ON tum.admin_user_id = au.id";
@@ -1266,7 +1332,8 @@ class ZitadelTask extends Task
             $lines[] = '';
         }
 
-        $outFile = $this->fixtureOutputPath($fixture, 'hr-verify');
+        $kind = isset($this->flags()['dry-run']) ? 'hr-verify-dry-run' : 'hr-verify';
+        $outFile = $this->fixtureOutputPath($fixture, $kind);
         file_put_contents($outFile, implode("\n", $lines));
         return $outFile;
     }
@@ -1452,6 +1519,8 @@ class ZitadelTask extends Task
     /**
      * Boolean option override: --<name> forces true, --no-<name> forces false,
      * neither preserves the current value. Passing both is an operator error.
+     * Explicit values are parsed strictly: true/1/yes/on enable, false/0/no/off
+     * disable — anything else is a usage error rather than a silent truthy.
      */
     private function boolOverride(array $flags, string $name, bool $current): bool
     {
@@ -1461,12 +1530,31 @@ class ZitadelTask extends Task
             $this->fail("conflicting flags --{$name} and --no-{$name}");
         }
         if ($on) {
-            return true;
+            return $this->strictBoolFlag($flags[$name], "--{$name}");
         }
         if ($off) {
-            return false;
+            return !$this->strictBoolFlag($flags['no-' . $name], "--no-{$name}");
         }
         return $current;
+    }
+
+    /**
+     * Strict boolean flag value: bare presence (true) means enable; string
+     * values must be a recognized boolean token.
+     */
+    private function strictBoolFlag($value, string $flagName): bool
+    {
+        if ($value === true) {
+            return true;
+        }
+        $normalized = strtolower(trim((string) $value));
+        if (in_array($normalized, ['true', '1', 'yes', 'on'], true)) {
+            return true;
+        }
+        if (in_array($normalized, ['false', '0', 'no', 'off'], true)) {
+            return false;
+        }
+        $this->fail("{$flagName} expects a boolean value (true/false); got '{$value}'");
     }
 
     private function bool(bool $value): string
