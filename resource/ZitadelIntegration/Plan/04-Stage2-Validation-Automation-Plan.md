@@ -82,6 +82,10 @@ flow in v1 (documented as a Stage 3 hardening item).
 | `createOrg(string $name): array` | `POST /management/v1/orgs` | |
 | `ensureOrg(string $name): array` | composite | search-before-create, returns `['id' => …, 'created' => bool]` |
 | `findProjectByName(string $name): ?array` | `POST /management/v1/projects/_search` | needed to resolve the `hr` project id |
+| `findProjectById(string $id): ?array` | `GET /management/v1/projects/{id}` | numeric project references |
+| `createProject(string $name): array` / `ensureProject(string $name): array` | `POST /management/v1/projects` / composite | creates resource projects such as `notification-hub` |
+| `listApps` / `findAppByName` | `POST /management/v1/projects/{id}/apps/_search` | idempotent application lookup |
+| `createNotificationPkceApp` / `updateNotificationPkceAppConfig` | `POST/PUT /management/v1/projects/{id}/apps…` | dedicated public user-agent PKCE client with JWT access tokens and no secret |
 | `grantProjectToOrg(string $projectId, string $orgId, array $roleKeys): array` | `POST /management/v1/projects/{id}/grants` | **the key org-tenancy operation**; response carries the project grant id |
 | `listProjectGrants(string $projectId): array` | `POST /management/v1/projects/{id}/grants/_search` | for verification + idempotency |
 | `findUserByEmail(string $email): ?array` | `POST /v2/users` (ListUsers) with `emailAddress` query | **must be instance-wide — see §1.1a** |
@@ -127,12 +131,35 @@ idempotent (search-before-create) and print machine-checkable output lines
 | `zitadel probe` | `probeAction` | connectivity + PAT scope check (org search round-trip at instance level) |
 | `zitadel ensureOrg <name>` | `ensureOrgAction` | ensureOrg, print org id |
 | `zitadel grantProject <projectName> <orgId> <roles>` | `grantProjectAction` | grant project to org, print project grant id |
+| `zitadel ensureProject <name>` | `ensureProjectAction` | find-or-create a project and print its id |
+| `zitadel ensureNotificationApp <project> <name> <redirectUri> <postLogoutUri>` | `ensureNotificationAppAction` | find-or-create the public notification PKCE app; existing drift requires explicit `--reconcile` |
 | `zitadel ensureUser <email> <homeOrgId> [--password=…]` | `ensureUserAction` | instance-wide search first; create human user if missing, print user id |
 | `zitadel grantUser <email> <projectName> <orgId> <role>` | `grantUserAction` | resolve project grant for org, create user grant with correct `projectGrantId` |
 | `zitadel userGrants <email>` | `userGrantsAction` | list grants as JSON for the verifier |
 | `zitadel provisionFixture <fixtureFile> [--password=…]` | `provisionFixtureAction` | **composite** — runs the whole fixture from a definition file, prints a result manifest |
 | `zitadel verifyFixture <fixtureFile>` | `verifyFixtureAction` | runs the automated verification half of the matrix (§1.5), PASS/FAIL per check |
 | `zitadel linkTenantOrg <tenantId> <orgId> [orgName]` | `linkTenantOrgAction` | upsert the central `zitadel` metadata link and trigger replication (§1.4) |
+| `zitadel configureGoogleIdp <idpId> [--org=<owningOrgId>] [--auto-linking=email] [option flags]` | `configureGoogleIdpAction` | read-modify-write a Google IDP template's options; instance-level by default, org-scoped management API when `--org` is passed (org-owned providers are invisible to the instance endpoint); default change is only `autoLinking=email` (lazy linking by verified email), creation policy preserved unless explicit `--no-manual-creation`/`--no-auto-creation` etc. flags are passed |
+| `zitadel loginPolicy [--org=<orgId>]` | `loginPolicyAction` | read-only inspection of login policies and their IDP links — instance default always, plus one org with `--org`; each linked IDP is enriched with ownership resolution (instance-level vs org-owned-by-which-org) because org-owned providers can only ever be active inside their owning org |
+| `zitadel loginPolicyLink <idpId> [--org=<orgId>]` | `loginPolicyLinkAction` | idempotently link an IDP into a login policy; refuses structurally broken configurations (org-owned IDP in another org's policy, org-owned IDP in the instance default of a multi-tenant instance — the 2026-12-08 `validation_failed` root cause); org-level writes send the required `ownerType` |
+| `zitadel loginPolicyUnlink <idpId> [--org=<orgId>]` | `loginPolicyUnlinkAction` | idempotently remove an IDP link from a login policy; touches neither the IDP template nor existing user links (those can no longer authenticate in that scope — check Console first) |
+
+Notification Hub HR-first slice commands:
+
+```bash
+php app/console.php zitadel ensureProject notification-hub --yes
+php app/console.php zitadel ensureNotificationApp \
+  402635188808486460 \
+  hr-notification-spa \
+  https://hr.advws.com/notifications/callback \
+  https://hr.advws.com/ \
+  --yes
+```
+
+Use `--dry-run` first when validating a new PAT or owner-org context. The second
+command prints the public PKCE `client_id` required by the Notification Hub's
+`ZITADEL_CLIENT_SYSTEM_MAP`. It never prints or requires a client secret because
+the app is created with `OIDC_AUTH_METHOD_TYPE_NONE`.
 
 Argument-passing detail to settle in implementation: Phalcon CLI passes extra
 params positionally to the action; `--flags` need manual parsing from `$argv` or

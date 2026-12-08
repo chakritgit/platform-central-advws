@@ -99,7 +99,8 @@ class ZitadelManagementService
     {
         $lines = [];
         foreach ($this->plannedCalls as $call) {
-            $lines[] = $call['method'] . ' ' . $call['path'] . ' ' . json_encode($call['body'], JSON_UNESCAPED_SLASHES);
+            $body = $call['body'] === [] ? '' : ' ' . json_encode($call['body'], JSON_UNESCAPED_SLASHES);
+            $lines[] = $call['method'] . ' ' . $call['path'] . $body;
         }
         return $lines;
     }
@@ -247,6 +248,177 @@ class ZitadelManagementService
             }
         }
         return null;
+    }
+
+    public function findProjectById(string $id): ?array
+    {
+        try {
+            $response = $this->request('GET', '/management/v1/projects/' . rawurlencode($id), [], false, true);
+        } catch (ZitadelApiException $e) {
+            if ($e->getHttpStatus() === 404) {
+                return null;
+            }
+            throw $e;
+        }
+        $project = isset($response['project']) && is_array($response['project']) ? $response['project'] : $response;
+        if ((string) ($project['id'] ?? '') === $id) {
+            return $project;
+        }
+        return null;
+    }
+
+    public function createProject(string $name): array
+    {
+        $response = $this->request('POST', '/management/v1/projects', [
+            'name' => $name,
+            'projectRoleAssertion' => false,
+            'projectRoleCheck' => false,
+            'hasProjectCheck' => false,
+        ], true, true);
+
+        if ($this->isDryRunResponse($response)) {
+            return ['id' => 'dry-run-project', 'name' => $name, 'dryRun' => true];
+        }
+        return $response;
+    }
+
+    public function ensureProject(string $name): array
+    {
+        $existing = $this->findProjectByName($name);
+        if ($existing !== null) {
+            return [
+                'id' => self::projectId($existing),
+                'created' => false,
+                'project' => $existing,
+            ];
+        }
+
+        $created = $this->createProject($name);
+        return [
+            'id' => self::projectId($created),
+            'created' => true,
+            'project' => $created,
+        ];
+    }
+
+    public function listApps(string $projectId, ?string $name = null): array
+    {
+        $body = [
+            'query' => ['offset' => '0', 'limit' => 100, 'asc' => true],
+        ];
+        if ($name !== null && $name !== '') {
+            $body['queries'] = [[
+                'nameQuery' => [
+                    'name' => $name,
+                    'method' => 'TEXT_QUERY_METHOD_EQUALS',
+                ],
+            ]];
+        }
+
+        $response = $this->request(
+            'POST',
+            '/management/v1/projects/' . rawurlencode($projectId) . '/apps/_search',
+            $body,
+            false,
+            true
+        );
+
+        return $this->resultRows($response);
+    }
+
+    public function findAppByName(string $projectId, string $name): ?array
+    {
+        foreach ($this->listApps($projectId, $name) as $app) {
+            if (($app['name'] ?? null) === $name) {
+                return $app;
+            }
+        }
+        return null;
+    }
+
+    public function createNotificationPkceApp(string $projectId, string $name, array $redirectUris, array $postLogoutRedirectUris, array $additionalOrigins = []): array
+    {
+        $body = ['name' => $name]
+            + $this->notificationPkceConfigBody($redirectUris, $postLogoutRedirectUris, $additionalOrigins);
+
+        $response = $this->request(
+            'POST',
+            '/management/v1/projects/' . rawurlencode($projectId) . '/apps/oidc',
+            $body,
+            true,
+            true
+        );
+
+        if ($this->isDryRunResponse($response)) {
+            return ['appId' => 'dry-run-app', 'clientId' => 'dry-run-client', 'dryRun' => true];
+        }
+        return $response;
+    }
+
+    public function updateNotificationPkceAppConfig(string $projectId, string $appId, array $redirectUris, array $postLogoutRedirectUris, array $additionalOrigins = []): array
+    {
+        return $this->request(
+            'PUT',
+            '/management/v1/projects/' . rawurlencode($projectId) . '/apps/' . rawurlencode($appId) . '/oidc_config',
+            $this->notificationPkceConfigBody($redirectUris, $postLogoutRedirectUris, $additionalOrigins),
+            true,
+            true
+        );
+    }
+
+    public function isOidcApp(array $app): bool
+    {
+        return $this->oidcConfig($app) !== [];
+    }
+
+    public function notificationPkceConfigDrift(array $app, array $redirectUris, array $postLogoutRedirectUris, array $additionalOrigins = []): array
+    {
+        $config = $this->oidcConfig($app);
+        $expected = $this->notificationPkceConfigBody($redirectUris, $postLogoutRedirectUris, $additionalOrigins);
+        $drift = [];
+
+        foreach (['redirectUris', 'responseTypes', 'grantTypes', 'postLogoutRedirectUris', 'additionalOrigins'] as $key) {
+            $actualValues = $this->normalizedStringList($config[$key] ?? []);
+            $expectedValues = $this->normalizedStringList($expected[$key] ?? []);
+            if ($actualValues !== $expectedValues) {
+                $drift[$key] = ['expected' => $expectedValues, 'actual' => $actualValues];
+            }
+        }
+
+        $enumMaps = [
+            'appType' => [
+                0 => 'OIDC_APP_TYPE_WEB',
+                1 => 'OIDC_APP_TYPE_USER_AGENT',
+                2 => 'OIDC_APP_TYPE_NATIVE',
+            ],
+            'authMethodType' => [
+                0 => 'OIDC_AUTH_METHOD_TYPE_BASIC',
+                1 => 'OIDC_AUTH_METHOD_TYPE_POST',
+                2 => 'OIDC_AUTH_METHOD_TYPE_NONE',
+                3 => 'OIDC_AUTH_METHOD_TYPE_PRIVATE_KEY_JWT',
+            ],
+            'accessTokenType' => [
+                0 => 'OIDC_TOKEN_TYPE_BEARER',
+                1 => 'OIDC_TOKEN_TYPE_JWT',
+            ],
+        ];
+        foreach (['appType', 'authMethodType', 'accessTokenType'] as $key) {
+            $actual = $this->normalizedEnumValue($config[$key] ?? null, $enumMaps[$key]);
+            $wanted = (string) $expected[$key];
+            if ($actual !== $wanted) {
+                $drift[$key] = ['expected' => $wanted, 'actual' => $actual];
+            }
+        }
+
+        foreach (['devMode', 'accessTokenRoleAssertion', 'idTokenRoleAssertion', 'idTokenUserinfoAssertion'] as $key) {
+            $actual = (bool) ($config[$key] ?? false);
+            $wanted = (bool) $expected[$key];
+            if ($actual !== $wanted) {
+                $drift[$key] = ['expected' => $wanted, 'actual' => $actual];
+            }
+        }
+
+        return $drift;
     }
 
     public function grantProjectToOrg(string $projectId, string $orgId, array $roleKeys): array
@@ -530,6 +702,164 @@ class ZitadelManagementService
         ];
     }
 
+    /**
+     * IDP template read. Without $orgContextId the instance-level admin API
+     * is used (templates owned by the instance); with it the org-scoped
+     * management API is used (templates owned by that org). Org-owned
+     * providers are invisible to the admin endpoint and vice versa, so the
+     * caller decides which scope to probe.
+     */
+    public function getIdpTemplate(string $id, ?string $orgContextId = null): ?array
+    {
+        $base = ($orgContextId !== null && $orgContextId !== '') ? '/management/v1' : '/admin/v1';
+        try {
+            $response = $this->request('GET', $base . '/idps/templates/' . rawurlencode($id), [], false, false, $orgContextId);
+        } catch (ZitadelApiException $e) {
+            if ($e->getHttpStatus() === 404) {
+                return null;
+            }
+            throw $e;
+        }
+        $idp = $response['idp'] ?? null;
+        return is_array($idp) ? $idp : null;
+    }
+
+    /**
+     * Instance-wide v2 IDP lookup. Requires only an authenticated caller and
+     * works for org-owned providers regardless of org context, so it is the
+     * owner-discovery mechanism: details.resource_owner names the owning org
+     * (or the instance id for instance-level templates). The v2 response is
+     * NOT used for updates — the v1 org-scoped read carries the full
+     * provider config needed for the read-modify-write cycle.
+     */
+    public function getIdpV2(string $id): ?array
+    {
+        try {
+            $response = $this->request('GET', '/v2/idps/' . rawurlencode($id));
+        } catch (ZitadelApiException $e) {
+            if ($e->getHttpStatus() === 404) {
+                return null;
+            }
+            throw $e;
+        }
+        $idp = $response['idp'] ?? null;
+        return is_array($idp) ? $idp : null;
+    }
+
+    /**
+     * Replace the provider options of a Google IDP template. The PUT
+     * rewrites the whole provider config, so name/client id/scopes must be
+     * re-sent from the template as read. The client secret is never sent:
+     * the API only replaces it when one is provided.
+     *
+     * Scope follows getIdpTemplate(): instance-level admin API by default,
+     * org-scoped management API when $orgContextId is given.
+     */
+    public function updateGoogleIdpOptions(string $id, string $name, string $clientId, array $scopes, array $providerOptions, ?string $orgContextId = null): array
+    {
+        $base = ($orgContextId !== null && $orgContextId !== '') ? '/management/v1' : '/admin/v1';
+        return $this->request('PUT', $base . '/idps/google/' . rawurlencode($id), [
+            'name' => $name,
+            'clientId' => $clientId,
+            'scopes' => array_values($scopes),
+            'providerOptions' => $providerOptions,
+        ], true, false, $orgContextId);
+    }
+
+    /**
+     * Provider options may come back with camelCase or snake_case keys and
+     * with enum names or numbers depending on gateway version; normalize into
+     * the canonical v1 write shape used by updateGoogleIdpOptions().
+     */
+    public static function normalizedIdpOptions(array $options): array
+    {
+        $bool = static function (string $camel, string $snake) use ($options): bool {
+            return (bool) ($options[$camel] ?? $options[$snake] ?? false);
+        };
+        $autoLinking = $options['autoLinking'] ?? $options['auto_linking'] ?? 'AUTO_LINKING_OPTION_UNSPECIFIED';
+        $enumMap = [
+            0 => 'AUTO_LINKING_OPTION_UNSPECIFIED',
+            1 => 'AUTO_LINKING_OPTION_USERNAME',
+            2 => 'AUTO_LINKING_OPTION_EMAIL',
+        ];
+        if (is_int($autoLinking) || (is_string($autoLinking) && ctype_digit($autoLinking))) {
+            $autoLinking = $enumMap[(int) $autoLinking] ?? 'AUTO_LINKING_OPTION_UNSPECIFIED';
+        }
+
+        return [
+            'isLinkingAllowed' => $bool('isLinkingAllowed', 'is_linking_allowed'),
+            'isCreationAllowed' => $bool('isCreationAllowed', 'is_creation_allowed'),
+            'isAutoCreation' => $bool('isAutoCreation', 'is_auto_creation'),
+            'isAutoUpdate' => $bool('isAutoUpdate', 'is_auto_update'),
+            'autoLinking' => (string) $autoLinking,
+        ];
+    }
+
+    /**
+     * Read the login policy at instance level (admin API) or — with
+     * $orgContextId — the org's custom policy (management API in org
+     * context). Returns null when the org has no custom policy and therefore
+     * inherits the instance default.
+     */
+    public function getLoginPolicy(?string $orgContextId = null): ?array
+    {
+        $base = ($orgContextId !== null && $orgContextId !== '') ? '/management/v1' : '/admin/v1';
+        try {
+            $response = $this->request('GET', $base . '/policies/login', [], false, false, $orgContextId);
+        } catch (ZitadelApiException $e) {
+            if ($e->getHttpStatus() === 404) {
+                return null;
+            }
+            throw $e;
+        }
+        $policy = $response['policy'] ?? null;
+        return is_array($policy) ? $policy : $response;
+    }
+
+    /**
+     * IDP links of the login policy in the given scope. At org level these
+     * are the org custom policy's own links; the instance-level links are a
+     * separate query (scope inheritance is resolved server-side at runtime,
+     * not in these projections).
+     *
+     * @return array<int,array> rows with idpId/idpName/idpType keys
+     */
+    public function listLoginPolicyIdpLinks(?string $orgContextId = null): array
+    {
+        $base = ($orgContextId !== null && $orgContextId !== '') ? '/management/v1' : '/admin/v1';
+        $response = $this->request('POST', $base . '/policies/login/idps/_search', [
+            'query' => ['offset' => '0', 'limit' => 100, 'asc' => true],
+        ], false, false, $orgContextId);
+
+        return $this->resultRows($response);
+    }
+
+    /**
+     * Link an IDP to the login policy in the given scope. The management
+     * (org-level) API additionally requires ownerType declaring whether the
+     * IDP is instance-level (IDP_OWNER_TYPE_SYSTEM) or org-owned
+     * (IDP_OWNER_TYPE_ORG); the instance-level API has no such field.
+     */
+    public function addLoginPolicyIdpLink(string $idpId, ?string $orgContextId = null, ?string $ownerType = null): array
+    {
+        $base = ($orgContextId !== null && $orgContextId !== '') ? '/management/v1' : '/admin/v1';
+        $body = ['idpId' => $idpId];
+        if ($orgContextId !== null && $orgContextId !== '' && $ownerType !== null) {
+            $body['ownerType'] = $ownerType;
+        }
+        return $this->request('POST', $base . '/policies/login/idps', $body, true, false, $orgContextId);
+    }
+
+    /**
+     * Remove an IDP link from the login policy in the given scope. Does not
+     * touch the IDP template itself nor existing user links.
+     */
+    public function removeLoginPolicyIdpLink(string $idpId, ?string $orgContextId = null): array
+    {
+        $base = ($orgContextId !== null && $orgContextId !== '') ? '/management/v1' : '/admin/v1';
+        return $this->request('DELETE', $base . '/policies/login/idps/' . rawurlencode($idpId), [], true, false, $orgContextId);
+    }
+
     public static function orgId(array $org): string
     {
         return self::firstString($org, ['id', 'orgId']);
@@ -553,6 +883,54 @@ class ZitadelManagementService
     public static function userGrantId(array $grant): string
     {
         return self::firstString($grant, ['userGrantId', 'id', 'grantId']);
+    }
+
+    private function notificationPkceConfigBody(array $redirectUris, array $postLogoutRedirectUris, array $additionalOrigins): array
+    {
+        return [
+            'redirectUris' => array_values($redirectUris),
+            'responseTypes' => ['OIDC_RESPONSE_TYPE_CODE'],
+            'grantTypes' => ['OIDC_GRANT_TYPE_AUTHORIZATION_CODE'],
+            'appType' => 'OIDC_APP_TYPE_USER_AGENT',
+            'authMethodType' => 'OIDC_AUTH_METHOD_TYPE_NONE',
+            'postLogoutRedirectUris' => array_values($postLogoutRedirectUris),
+            'version' => 'OIDC_VERSION_1_0',
+            'devMode' => false,
+            'accessTokenType' => 'OIDC_TOKEN_TYPE_JWT',
+            'accessTokenRoleAssertion' => false,
+            'idTokenRoleAssertion' => false,
+            'idTokenUserinfoAssertion' => false,
+            'clockSkew' => '0s',
+            'additionalOrigins' => array_values($additionalOrigins),
+            'skipNativeAppSuccessPage' => false,
+        ];
+    }
+
+    private function oidcConfig(array $app): array
+    {
+        $config = $app['oidcConfig'] ?? $app['oidc_config'] ?? null;
+        return is_array($config) ? $config : [];
+    }
+
+    private function normalizedStringList($values): array
+    {
+        if (!is_array($values)) {
+            $values = $values === null || $values === '' ? [] : [$values];
+        }
+        $values = array_values(array_unique(array_map('strval', $values)));
+        sort($values, SORT_STRING);
+        return $values;
+    }
+
+    private function normalizedEnumValue($value, array $enumMap): string
+    {
+        if (is_string($value) && !ctype_digit($value)) {
+            return $value;
+        }
+        if ((is_int($value) || (is_string($value) && ctype_digit($value))) && isset($enumMap[(int) $value])) {
+            return $enumMap[(int) $value];
+        }
+        return $value === null ? '' : (string) $value;
     }
 
     private function usernameFromEmail(string $email): string

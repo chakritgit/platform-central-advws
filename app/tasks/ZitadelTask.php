@@ -50,9 +50,16 @@ class ZitadelTask extends Task
         echo "  probe                                        connectivity + PAT scope check\n";
         echo "  ensureOrg <name>                             find-or-create org\n";
         echo "  grantProject <project> <orgId> <roles,csv>   grant project to org\n";
+        echo "  ensureProject <name>                          find-or-create project\n";
+        echo "  ensureNotificationApp <project> <name> <redirectUri> <postLogoutUri>\n";
+        echo "                                                find-or-create public PKCE notification app\n";
         echo "  ensureUser <email> <homeOrgId>               find-or-create human user\n";
         echo "  grantUser <email> <project> <orgId> <role>   assign role via org's project grant\n";
         echo "  userGrants <email>                           list a user's grants as JSON\n";
+        echo "  configureGoogleIdp <idpId>                   enable IDP lazy linking (autoLinking=email)\n";
+        echo "  loginPolicy [--org=<orgId>]                  inspect login policy IDP links (read-only)\n";
+        echo "  loginPolicyLink <idpId> [--org=<orgId>]      link IDP into a login policy\n";
+        echo "  loginPolicyUnlink <idpId> [--org=<orgId>]    remove IDP link from a login policy\n";
         echo "  linkTenantOrg <tenantId> <orgId> [orgName]   central zitadel link + replication\n";
         echo "  provisionFixture <file.json>                 composite Stage 2 fixture setup\n";
         echo "  verifyFixture <file.json>                    automated matrix checks (PASS/FAIL)\n";
@@ -124,6 +131,93 @@ class ZitadelTask extends Task
 
         echo 'RESULT project_grant_id=' . $result['grantId'] . ' created=' . $this->bool($result['created']) . "\n";
         $this->printRoleDrift($result);
+    }
+
+    public function ensureProjectAction(): void
+    {
+        [$name] = $this->requireArgs(['project-name']);
+        $service = $this->makeService(true);
+        $this->applyOwnerOrgContext($service);
+
+        $result = $service->ensureProject($name);
+        $this->printDryRunLog($service);
+
+        echo 'RESULT project_id=' . $result['id'] . ' created=' . $this->bool($result['created']) . "\n";
+    }
+
+    public function ensureNotificationAppAction(): void
+    {
+        [$projectRef, $name, $redirectUri, $postLogoutUri] = $this->requireArgs([
+            'project-id-or-name',
+            'app-name',
+            'redirect-uri',
+            'post-logout-uri',
+        ]);
+        foreach ([$redirectUri, $postLogoutUri] as $uri) {
+            if (!preg_match('#^https?://#i', $uri)) {
+                $this->fail("notification app URIs must be absolute http(s) URIs; got '{$uri}'");
+            }
+        }
+
+        $flags = $this->flags();
+        $additionalOrigins = [];
+        if (isset($flags['additional-origins']) && is_string($flags['additional-origins'])) {
+            $additionalOrigins = array_values(array_filter(array_map('trim', explode(',', $flags['additional-origins']))));
+        }
+        foreach ($additionalOrigins as $origin) {
+            if (!preg_match('#^https?://[^/]+$#i', $origin)) {
+                $this->fail("additional origins must be scheme://host[:port] without a path; got '{$origin}'");
+            }
+        }
+
+        $service = $this->makeService(true);
+        $this->applyOwnerOrgContext($service);
+
+        $project = $this->findProjectByRef($service, $projectRef);
+        if ($project === null) {
+            $this->fail("project '{$projectRef}' not found in the owner org context");
+        }
+        $projectId = ZitadelManagementService::projectId($project);
+        echo "project '{$projectRef}' id: {$projectId}\n";
+
+        $redirectUris = [$redirectUri];
+        $postLogoutRedirectUris = [$postLogoutUri];
+        $app = $service->findAppByName($projectId, $name);
+        $updated = false;
+
+        if ($app === null) {
+            $created = $service->createNotificationPkceApp($projectId, $name, $redirectUris, $postLogoutRedirectUris, $additionalOrigins);
+            $this->printDryRunLog($service);
+            $appId = (string) ($created['appId'] ?? $created['app_id'] ?? '');
+            $clientId = (string) ($created['clientId'] ?? $created['client_id'] ?? '');
+            echo 'RESULT app_id=' . $appId . ' client_id=' . $clientId . " created=true updated=false\n";
+            return;
+        }
+
+        if (!$service->isOidcApp($app)) {
+            $this->fail("application '{$name}' already exists in project {$projectId} but is not an OIDC application");
+        }
+
+        $appId = (string) ($app['id'] ?? $app['appId'] ?? $app['app_id'] ?? '');
+        $config = $app['oidcConfig'] ?? $app['oidc_config'] ?? [];
+        $clientId = (string) ($config['clientId'] ?? $config['client_id'] ?? '');
+        $drift = $service->notificationPkceConfigDrift($app, $redirectUris, $postLogoutRedirectUris, $additionalOrigins);
+
+        if ($drift !== []) {
+            echo "WARN existing OIDC app configuration differs from the Notification Hub PKCE contract:\n";
+            foreach ($drift as $field => $change) {
+                echo '  ' . $field . ': expected=' . json_encode($change['expected'], JSON_UNESCAPED_SLASHES)
+                    . ' actual=' . json_encode($change['actual'], JSON_UNESCAPED_SLASHES) . "\n";
+            }
+            if (!isset($flags['reconcile'])) {
+                $this->fail("existing application '{$name}' has configuration drift; inspect it manually or re-run with --reconcile --yes to replace the non-secret OIDC config");
+            }
+            $service->updateNotificationPkceAppConfig($projectId, $appId, $redirectUris, $postLogoutRedirectUris, $additionalOrigins);
+            $updated = true;
+        }
+
+        $this->printDryRunLog($service);
+        echo 'RESULT app_id=' . $appId . ' client_id=' . $clientId . ' created=false updated=' . $this->bool($updated) . "\n";
     }
 
     // =====================================================================
@@ -210,6 +304,371 @@ class ZitadelTask extends Task
         $grants = $service->listUserGrants($userId);
         echo json_encode($grants, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
         echo 'RESULT grant_count=' . count($grants) . "\n";
+    }
+
+    // =====================================================================
+    // configureGoogleIdp — instance-level Google IDP template options
+    // =====================================================================
+
+    /**
+     * Read-modify-write the provider options of the instance-level Google IDP
+     * template. The default action is exactly one change: autoLinking=EMAIL
+     * (lazy account linking by verified email). Every other option is
+     * preserved as-is unless an explicit override flag is passed — creation
+     * policy is a separate operator decision.
+     *
+     * Usage:
+     *   php app/console.php zitadel configureGoogleIdp <idpId> [--org=<owningOrgId>] [--auto-linking=email|username|off]
+     *       [--manual-linking|--no-manual-linking] [--manual-creation|--no-manual-creation]
+     *       [--auto-creation|--no-auto-creation] [--auto-update|--no-auto-update]
+     *       [--client-id=…] [--scopes=a,b,c] [--dry-run] [--yes]
+     *
+     * Invite-only hardening (only pre-provisioned users can ever enter):
+     *   php app/console.php zitadel configureGoogleIdp <idpId> --no-manual-creation --no-auto-creation --yes
+     *
+     * Scope resolution: the instance-level admin API is probed first. If the
+     * template is not found there it is org-owned (org-owned providers are
+     * invisible to the instance endpoint); pass --org=<owningOrgId> to use the
+     * org-scoped management API — typically the org in whose login flow the
+     * provider appears.
+     */
+    public function configureGoogleIdpAction(): void
+    {
+        [$idpId] = $this->requireArgs(['idp-id']);
+        $flags = $this->flags();
+        $service = $this->makeService(true);
+        // No applyOwnerOrgContext: instance-level IDP endpoints must not carry
+        // the x-zitadel-orgid header; org-level calls pass the owning org
+        // explicitly per request instead.
+
+        $orgContextId = isset($flags['org']) && is_string($flags['org']) ? trim($flags['org']) : '';
+        $scope = 'instance';
+        $idp = $service->getIdpTemplate($idpId);
+        if ($idp === null && $orgContextId === '') {
+            // Org-owned providers are invisible to the instance endpoint.
+            // The v2 API is instance-wide and reveals the owning org in
+            // details.resource_owner, so the operator does not have to guess it.
+            $v2 = $service->getIdpV2($idpId);
+            $owner = '';
+            if ($v2 !== null) {
+                $details = isset($v2['details']) && is_array($v2['details']) ? $v2['details'] : [];
+                $owner = (string) ($details['resourceOwner'] ?? $details['resource_owner'] ?? '');
+            }
+            if ($owner !== '') {
+                echo "template is not instance-level; v2 owner discovery: resource_owner={$owner}\n";
+                $orgContextId = $owner;
+            }
+        }
+        if ($idp === null && $orgContextId !== '') {
+            $idp = $service->getIdpTemplate($idpId, $orgContextId);
+            if ($idp !== null) {
+                $scope = 'org';
+            }
+        }
+        if ($idp === null) {
+            $hint = $orgContextId === ''
+                ? ' — check the id in Console; org-owned providers need owner discovery to succeed'
+                : " in either instance scope or org {$orgContextId} — pass --org=<owningOrgId> to override discovery";
+            $this->fail("IDP template {$idpId} not found{$hint}");
+        }
+        if ($scope === 'instance' && $orgContextId !== '') {
+            echo "note: template found at instance level — ignoring --org (instance config wins)\n";
+            $orgContextId = '';
+        }
+        echo "scope: {$scope}" . ($scope === 'org' ? " (org {$orgContextId})" : '') . "\n";
+        $type = (string) ($idp['type'] ?? '');
+        if ($type !== 'PROVIDER_TYPE_GOOGLE' && $type !== '10') {
+            $this->fail("IDP template {$idpId} is type '{$type}', not PROVIDER_TYPE_GOOGLE — refusing to update it as a Google provider");
+        }
+
+        $config = isset($idp['config']) && is_array($idp['config']) ? $idp['config'] : [];
+        $google = isset($config['google']) && is_array($config['google']) ? $config['google'] : [];
+        $name = (string) ($idp['name'] ?? '') !== '' ? (string) $idp['name'] : 'Google';
+
+        $clientId = (string) ($google['clientId'] ?? $google['client_id'] ?? '');
+        if (isset($flags['client-id']) && is_string($flags['client-id'])) {
+            $clientId = $flags['client-id'];
+        }
+        if ($clientId === '') {
+            $this->fail('could not read the existing Google client id from the template — pass it explicitly with --client-id=… (the PUT replaces the whole provider config, so it must be re-sent)');
+        }
+
+        $scopes = $google['scopes'] ?? [];
+        if (!is_array($scopes)) {
+            $scopes = [];
+        }
+        if (isset($flags['scopes']) && is_string($flags['scopes'])) {
+            $scopes = array_values(array_filter(array_map('trim', explode(',', $flags['scopes']))));
+        }
+        if ($scopes === []) {
+            $this->fail('could not read the existing Google scopes from the template — pass them explicitly with --scopes=openid,profile,email');
+        }
+
+        $current = ZitadelManagementService::normalizedIdpOptions(
+            isset($config['options']) && is_array($config['options']) ? $config['options'] : []
+        );
+
+        $autoLinkingInput = strtolower(trim((string) ($flags['auto-linking'] ?? 'email')));
+        $autoLinkingMap = [
+            'off' => 'AUTO_LINKING_OPTION_UNSPECIFIED',
+            'disabled' => 'AUTO_LINKING_OPTION_UNSPECIFIED',
+            'unspecified' => 'AUTO_LINKING_OPTION_UNSPECIFIED',
+            'auto_linking_option_unspecified' => 'AUTO_LINKING_OPTION_UNSPECIFIED',
+            'email' => 'AUTO_LINKING_OPTION_EMAIL',
+            'auto_linking_option_email' => 'AUTO_LINKING_OPTION_EMAIL',
+            'username' => 'AUTO_LINKING_OPTION_USERNAME',
+            'auto_linking_option_username' => 'AUTO_LINKING_OPTION_USERNAME',
+        ];
+        if (!isset($autoLinkingMap[$autoLinkingInput])) {
+            $this->fail("--auto-linking must be one of email|username|off; got '{$autoLinkingInput}'");
+        }
+
+        $target = [
+            'isLinkingAllowed' => $this->boolOverride($flags, 'manual-linking', $current['isLinkingAllowed']),
+            'isCreationAllowed' => $this->boolOverride($flags, 'manual-creation', $current['isCreationAllowed']),
+            'isAutoCreation' => $this->boolOverride($flags, 'auto-creation', $current['isAutoCreation']),
+            'isAutoUpdate' => $this->boolOverride($flags, 'auto-update', $current['isAutoUpdate']),
+            'autoLinking' => $autoLinkingMap[$autoLinkingInput],
+        ];
+
+        echo "IDP template {$idpId} '{$name}' owner=" . (string) ($idp['owner'] ?? '?') . "\n";
+        $drift = [];
+        foreach ($target as $key => $wanted) {
+            $before = $current[$key];
+            $marker = $before === $wanted ? '  ' : '* ';
+            echo $marker . $key . ': ' . json_encode($before) . ' -> ' . json_encode($wanted) . "\n";
+            if ($before !== $wanted) {
+                $drift[$key] = ['from' => $before, 'to' => $wanted];
+            }
+        }
+
+        if ($drift === []) {
+            echo "RESULT updated=false — already in the desired state, no write needed\n";
+            return;
+        }
+
+        $service->updateGoogleIdpOptions($idpId, $name, $clientId, $scopes, $target, $orgContextId !== '' ? $orgContextId : null);
+        $this->printDryRunLog($service);
+
+        echo 'RESULT updated=true changed=' . implode(',', array_keys($drift)) . "\n";
+        if (!isset($flags['dry-run'])) {
+            echo "NEXT: verify with a fresh incognito SSO login — the first Google login of a provisioned user should link silently now.\n";
+        }
+    }
+
+    // =====================================================================
+    // loginPolicy — inspect/repair login policy IDP links
+    // =====================================================================
+
+    /**
+     * Inspect login policies and their IDP links at instance level and,
+     * with --org, in one org's context. Read-only. Each linked IDP is
+     * enriched with ownership resolution because the structural failure mode
+     * of a multi-tenant setup is a policy linking an org-owned provider that
+     * can never be active for the org's users (the 2026-12-08
+     * validation_failed root cause).
+     *
+     * Usage: php app/console.php zitadel loginPolicy [--org=<orgId>]
+     */
+    public function loginPolicyAction(): void
+    {
+        $service = $this->makeService(false);
+        $orgContextId = isset($this->flags()['org']) && is_string($this->flags()['org']) ? trim($this->flags()['org']) : '';
+
+        echo "== instance default login policy ==\n";
+        $this->printLoginPolicyScope($service, null);
+
+        if ($orgContextId !== '') {
+            $org = $service->findOrgById($orgContextId);
+            $orgLabel = $org !== null ? (string) ($org['name'] ?? $orgContextId) : $orgContextId;
+            echo "\n== org {$orgContextId} ({$orgLabel}) ==\n";
+            $this->printLoginPolicyScope($service, $orgContextId);
+        }
+    }
+
+    /**
+     * Link an IDP into a login policy. Idempotent. Refuses the structurally
+     * broken configurations: org-owned providers can only ever be active in
+     * their owning org, so linking one into a different org — or into the
+     * instance default policy serving org-less logins of a multi-tenant
+     * instance — can never pass the login-time validation for most users.
+     *
+     * Usage: php app/console.php zitadel loginPolicyLink <idpId> [--org=<orgId>] [--dry-run] [--yes]
+     */
+    public function loginPolicyLinkAction(): void
+    {
+        [$idpId] = $this->requireArgs(['idp-id']);
+        $service = $this->makeService(true);
+        $orgContextId = isset($this->flags()['org']) && is_string($this->flags()['org']) ? trim($this->flags()['org']) : '';
+
+        $ownerInfo = $this->resolveIdpOwnership($service, $idpId);
+        echo "idp {$idpId}: {$ownerInfo['label']}\n";
+
+        if ($orgContextId !== '') {
+            if ($ownerInfo['scope'] === 'org' && $ownerInfo['ownerOrgId'] !== $orgContextId) {
+                $this->fail(
+                    "refusing to link org-owned IDP {$idpId} (owned by org {$ownerInfo['ownerOrgId']}) into the policy of org {$orgContextId}: " .
+                    'org-owned providers can never be active outside their owning org — the login-time linking validation would always fail'
+                );
+            }
+        } else {
+            if ($ownerInfo['scope'] === 'org') {
+                $this->fail(
+                    "refusing to link org-owned IDP {$idpId} into the INSTANCE default login policy: " .
+                    'org-less logins evaluate the default org context, but users homed in other orgs fail validation — ' .
+                    'link an instance-level template instead (this is the structural misconfiguration behind the 2026-12-08 validation_failed incident)'
+                );
+            }
+        }
+
+        $existingLinks = $service->listLoginPolicyIdpLinks($orgContextId !== '' ? $orgContextId : null);
+        foreach ($existingLinks as $link) {
+            if ((string) ($link['idpId'] ?? $link['idp_id'] ?? '') === $idpId) {
+                echo "RESULT linked=false — already linked in this scope, no write needed\n";
+                return;
+            }
+        }
+
+        $ownerType = null;
+        if ($orgContextId !== '') {
+            if ($ownerInfo['scope'] === 'unknown') {
+                $this->fail("cannot determine whether IDP {$idpId} is instance-level or org-owned — the org-level API requires an explicit ownerType; refusing to guess");
+            }
+            $ownerType = $ownerInfo['scope'] === 'org' ? 'IDP_OWNER_TYPE_ORG' : 'IDP_OWNER_TYPE_SYSTEM';
+        }
+        $service->addLoginPolicyIdpLink($idpId, $orgContextId !== '' ? $orgContextId : null, $ownerType);
+        $this->printDryRunLog($service);
+
+        echo 'RESULT linked=true scope=' . ($orgContextId !== '' ? "org:{$orgContextId}" : 'instance') . "\n";
+    }
+
+    /**
+     * Remove an IDP link from a login policy. Idempotent. Removes only the
+     * policy link — neither the IDP template nor existing user links, though
+     * users linked through this template can no longer authenticate with it
+     * in this scope (check user IDP links in Console first).
+     *
+     * Usage: php app/console.php zitadel loginPolicyUnlink <idpId> [--org=<orgId>] [--dry-run] [--yes]
+     */
+    public function loginPolicyUnlinkAction(): void
+    {
+        [$idpId] = $this->requireArgs(['idp-id']);
+        $service = $this->makeService(true);
+        $orgContextId = isset($this->flags()['org']) && is_string($this->flags()['org']) ? trim($this->flags()['org']) : '';
+
+        $existingLinks = $service->listLoginPolicyIdpLinks($orgContextId !== '' ? $orgContextId : null);
+        $found = false;
+        foreach ($existingLinks as $link) {
+            if ((string) ($link['idpId'] ?? $link['idp_id'] ?? '') === $idpId) {
+                $found = true;
+                break;
+            }
+        }
+        if (!$found) {
+            echo "RESULT unlinked=false — not linked in this scope, no write needed\n";
+            return;
+        }
+
+        $service->removeLoginPolicyIdpLink($idpId, $orgContextId !== '' ? $orgContextId : null);
+        $this->printDryRunLog($service);
+
+        echo 'RESULT unlinked=true scope=' . ($orgContextId !== '' ? "org:{$orgContextId}" : 'instance') . "\n";
+        if (!isset($this->flags()['dry-run'])) {
+            echo "NOTE existing user IDP links referencing {$idpId} still exist but can no longer authenticate in this scope.\n";
+        }
+    }
+
+    /**
+     * Print the policy + enriched link table for one scope (null = instance).
+     */
+    private function printLoginPolicyScope(ZitadelManagementService $service, ?string $orgContextId): void
+    {
+        $scopeLabel = $orgContextId === null ? 'instance' : "org {$orgContextId}";
+
+        $policy = $service->getLoginPolicy($orgContextId);
+        if ($policy === null) {
+            echo "no custom login policy — this org inherits the instance default\n";
+        } else {
+            $allowExternalIdp = $policy['allowExternalIdp'] ?? $policy['allow_external_idp'] ?? null;
+            echo 'allowExternalIdp: ' . json_encode($allowExternalIdp) . "\n";
+        }
+
+        $links = $service->listLoginPolicyIdpLinks($orgContextId);
+        echo 'idp links in ' . $scopeLabel . ' scope (' . count($links) . "):\n";
+        if ($links === []) {
+            echo "  (none)\n";
+        }
+        foreach ($links as $link) {
+            $idpId = (string) ($link['idpId'] ?? $link['idp_id'] ?? '');
+            $idpName = (string) ($link['idpName'] ?? $link['idp_name'] ?? '?');
+            $ownerInfo = $this->resolveIdpOwnership($service, $idpId);
+            echo "  {$idpId} '{$idpName}' — {$ownerInfo['label']}\n";
+            foreach ($ownerInfo['warnings'] as $warning) {
+                echo "    WARNING {$warning}\n";
+            }
+        }
+    }
+
+    /**
+     * Resolve an IDP's ownership: instance-level template probe first, then
+     * v2 owner discovery. Returns scope ('instance'|'org'|'unknown'), the
+     * owning org id when org-owned, a printable label, and structural
+     * warnings relevant to login policy linking.
+     *
+     * @return array{scope:string,ownerOrgId:string,label:string,warnings:string[]}
+     */
+    private function resolveIdpOwnership(ZitadelManagementService $service, string $idpId): array
+    {
+        $warnings = [];
+        $instanceTemplate = null;
+        try {
+            $instanceTemplate = $service->getIdpTemplate($idpId);
+        } catch (ZitadelApiException $e) {
+            $warnings[] = 'instance-level probe error: ' . $e->getMessage();
+        }
+        if ($instanceTemplate !== null) {
+            $type = (string) ($instanceTemplate['type'] ?? '?');
+            return [
+                'scope' => 'instance',
+                'ownerOrgId' => '',
+                'label' => "instance-level template ({$type}) — active in any org whose policy links it",
+                'warnings' => $warnings,
+            ];
+        }
+
+        $v2 = null;
+        try {
+            $v2 = $service->getIdpV2($idpId);
+        } catch (ZitadelApiException $e) {
+            $warnings[] = 'v2 owner discovery error: ' . $e->getMessage();
+        }
+        $owner = '';
+        if ($v2 !== null) {
+            $details = isset($v2['details']) && is_array($v2['details']) ? $v2['details'] : [];
+            $owner = (string) ($details['resourceOwner'] ?? $details['resource_owner'] ?? '');
+        }
+        if ($owner !== '') {
+            $orgName = '';
+            $org = $service->findOrgById($owner);
+            if ($org !== null) {
+                $orgName = (string) ($org['name'] ?? '');
+            }
+            $warnings[] = 'org-owned providers are active only inside their owning org — users homed in other orgs can never link or log in through this template in their own org context';
+            return [
+                'scope' => 'org',
+                'ownerOrgId' => $owner,
+                'label' => 'org-owned by ' . ($orgName !== '' ? "'{$orgName}' " : '') . "({$owner})",
+                'warnings' => $warnings,
+            ];
+        }
+
+        $warnings[] = 'could not resolve this IDP at instance level or via v2 owner discovery — dangling link or insufficient permissions';
+        return [
+            'scope' => 'unknown',
+            'ownerOrgId' => '',
+            'label' => 'unresolvable',
+            'warnings' => $warnings,
+        ];
     }
 
     // =====================================================================
@@ -671,6 +1130,18 @@ class ZitadelTask extends Task
     }
 
     /**
+     * Project references may be numeric IDs or exact names. ID lookup uses the
+     * single-project endpoint; name lookup uses the management search API.
+     */
+    private function findProjectByRef(ZitadelManagementService $service, string $ref): ?array
+    {
+        if (preg_match('/^\d+$/', $ref)) {
+            return $service->findProjectById($ref);
+        }
+        return $service->findProjectByName($ref);
+    }
+
+    /**
      * Fixture org references may be names or numeric ids (plan §1.3). New
      * fixture orgs are always names; the pre-existing first-tenant org may be
      * either because it is environment-specific.
@@ -860,16 +1331,24 @@ class ZitadelTask extends Task
 
     /**
      * Projects live in their OWNING org, and org-scoped management endpoints
-     * resolve them only within that org's context. Resolve the owner org
-     * (ZITADEL_OWNER_ORG env, default `advws`) and set it as the context —
-     * the same header provision.sh sends on every management call.
+     * resolve them only within that org's context. Prefer an explicit
+     * ZITADEL_OWNER_ORG_ID; otherwise resolve ZITADEL_OWNER_ORG (default
+     * `advws`) and set it as the context — the same header provision.sh sends
+     * on every management call.
      */
     private function applyOwnerOrgContext(ZitadelManagementService $service): void
     {
+        $ownerOrgId = getenv('ZITADEL_OWNER_ORG_ID') ?: (getenv('ZITADEL_ORG_ID') ?: '');
+        if ($ownerOrgId !== '') {
+            $service->setOrgContext($ownerOrgId);
+            echo "owner org id: {$ownerOrgId}\n";
+            return;
+        }
+
         $ownerOrgName = getenv('ZITADEL_OWNER_ORG') ?: 'advws';
         $org = $service->findOrgByName($ownerOrgName);
         if ($org === null) {
-            $this->fail("owner org '{$ownerOrgName}' not found — set ZITADEL_OWNER_ORG if it differs");
+            $this->fail("owner org '{$ownerOrgName}' not found — set ZITADEL_OWNER_ORG or ZITADEL_OWNER_ORG_ID if it differs");
         }
         $service->setOrgContext((string) $org['id']);
         echo "owner org '{$ownerOrgName}' id: {$org['id']}\n";
@@ -968,6 +1447,26 @@ class ZitadelTask extends Task
         if (is_array($drift)) {
             echo 'WARN role drift — missing=[' . implode(',', $drift) . "] — union reconciliation planned/applied automatically; existing extra roles preserved\n";
         }
+    }
+
+    /**
+     * Boolean option override: --<name> forces true, --no-<name> forces false,
+     * neither preserves the current value. Passing both is an operator error.
+     */
+    private function boolOverride(array $flags, string $name, bool $current): bool
+    {
+        $on = isset($flags[$name]);
+        $off = isset($flags['no-' . $name]);
+        if ($on && $off) {
+            $this->fail("conflicting flags --{$name} and --no-{$name}");
+        }
+        if ($on) {
+            return true;
+        }
+        if ($off) {
+            return false;
+        }
+        return $current;
     }
 
     private function bool(bool $value): string
