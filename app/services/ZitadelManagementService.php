@@ -1026,6 +1026,41 @@ class ZitadelManagementService
     }
 
     /**
+     * Revoke a user grant. The grant belongs to the org context it was created
+     * in, so callers must pass the granting org — same rule as grantUserRoles.
+     * Deprovisioning enforcement: once the grant is gone the user loses the
+     * roles claim for that org and satellites reject them.
+     */
+    public function deleteUserGrant(string $userId, string $userGrantId, ?string $grantingOrgId = null): void
+    {
+        $this->request(
+            'DELETE',
+            '/management/v1/users/' . rawurlencode($userId) . '/grants/' . rawurlencode($userGrantId),
+            [],
+            true,
+            true,
+            $grantingOrgId
+        );
+    }
+
+    /**
+     * Trigger the invite mail for a passwordless user — ZITADEL sends the
+     * initialization link for the first authentication method (password or
+     * IdP, depending on org methods). Creates a fresh invite code every time,
+     * invalidating previous ones, so callers must NOT use this as an
+     * idempotent no-op: send exactly once per provisioning intent.
+     */
+    public function sendUserInvite(string $userId, string $applicationName = 'ADVWS'): void
+    {
+        $this->request(
+            'POST',
+            '/v2/users/' . rawurlencode($userId) . '/invite_code',
+            ['sendCode' => ['applicationName' => $applicationName]],
+            true
+        );
+    }
+
+    /**
      * Execute one API call. Search endpoints are POST but are reads; $write
      * must be true only for mutating calls so --dry-run can suppress them.
      */

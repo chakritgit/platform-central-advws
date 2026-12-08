@@ -216,7 +216,15 @@ class SysAdminController extends Controller
             return $this->response->redirect('/sysadmin/tenants/edit/' . $newTenantId);
         }
 
+        // Eager ZITADEL onboarding (plan 06 D7): org + metadata link + project
+        // grants. Failure never fails tenant creation — central state is
+        // primary; the tenants page offers the explicit retry button.
+        $onboardWarning = $this->runOnboardReconcile($newTenantId);
+
         $this->flashSession->success($this->locale->t('sysadmin.flash.tenant_created'));
+        if ($onboardWarning !== null) {
+            $this->flashSession->warning($onboardWarning);
+        }
         return $this->response->redirect('/sysadmin/tenants');
     }
 
@@ -265,6 +273,58 @@ class SysAdminController extends Controller
             ['tenant_id_companies' => $id, 'tenant_id_users' => $id]
         ) ?: ['companies_count' => 0, 'users_count' => 0];
 
+        // SSO provisioning state (Stage 3 — plan 06 D10): mirror rows grouped
+        // per user, the zitadel link state driving the card's inert/active
+        // mode, and the linked satellites offered in the add form.
+        $provisioning = $this->di->get('zitadelProvisioningService');
+        $ssoRows = [];
+        try {
+            $ssoRows = $provisioning->listSsoUsers($id);
+        } catch (\Throwable $e) {
+            // Table may not exist yet (migration 002 pending) — the card
+            // renders inert rather than breaking the tenants page.
+        }
+        $ssoUsers = [];
+        foreach ($ssoRows as $row) {
+            $email = (string) $row['email'];
+            if (!isset($ssoUsers[$email])) {
+                $ssoUsers[$email] = [
+                    'email' => $email,
+                    'display_name' => (string) $row['display_name'],
+                    'zitadel_user_id' => $row['zitadel_user_id'],
+                    'invited_at' => $row['invited_at'],
+                    'assignments' => [],
+                    'has_failed' => false,
+                ];
+            }
+            $ssoUsers[$email]['assignments'][] = $row;
+            if ($row['sync_status'] === 'failed') {
+                $ssoUsers[$email]['has_failed'] = true;
+            }
+            if (empty($ssoUsers[$email]['zitadel_user_id']) && !empty($row['zitadel_user_id'])) {
+                $ssoUsers[$email]['zitadel_user_id'] = $row['zitadel_user_id'];
+            }
+        }
+
+        $ssoZitadelLinked = false;
+        foreach ($links as $link) {
+            if ($link['system'] === 'zitadel' && $link['sync_status'] !== 'unlinked') {
+                $ssoZitadelLinked = true;
+                break;
+            }
+        }
+        $ssoLinkedSatellites = array_values(array_filter(
+            $linkedSystems,
+            static fn ($system) => TenantSystemLinks::isSatelliteSystem((string) $system)
+        ));
+
+        $ssoWarnings = [];
+        try {
+            $ssoWarnings = $provisioning->superAdminWarnings($id);
+        } catch (\Throwable $e) {
+            // Same migration-pending tolerance as the listing above.
+        }
+
         $this->view->setVar('title', $this->locale->t('sysadmin.tenants.edit.title'));
         $this->view->setVar('mode', 'edit');
         $this->view->setVar('tenant', $tenant);
@@ -273,6 +333,11 @@ class SysAdminController extends Controller
         $this->view->setVar('systemTypes', $this->systemTypeMap());
         $this->view->setVar('syncSummary', $syncSummary);
         $this->view->setVar('tenantStats', $tenantStats);
+        $this->view->setVar('ssoUsers', $ssoUsers);
+        $this->view->setVar('ssoZitadelLinked', $ssoZitadelLinked);
+        $this->view->setVar('ssoLinkedSatellites', $ssoLinkedSatellites);
+        $this->view->setVar('ssoWarnings', $ssoWarnings);
+        $this->view->setVar('ssoRoles', TenantSsoUsers::ROLES);
         $this->view->pick('sysadmin/tenants-action');
     }
 
@@ -418,8 +483,169 @@ class SysAdminController extends Controller
             $this->flashSession->error($this->locale->t('sysadmin.flash.zitadel_org_sync_failed', ['error' => implode('; ', $zitadelOrgErrors)]));
         }
 
+        // Satellite membership changed — reconcile zitadel project grants so
+        // the new satellite becomes grantable for this tenant (plan 06 D7).
+        if (TenantSystemLinks::isSatelliteSystem($system)) {
+            $onboardWarning = $this->runOnboardReconcile($id);
+            if ($onboardWarning !== null) {
+                $this->flashSession->warning($onboardWarning);
+            }
+        }
+
         $this->flashSession->success($this->locale->t('sysadmin.flash.link_saved'));
         return $this->response->redirect($redirect);
+    }
+
+    // =========================================================
+    // SSO user provisioning (Stage 3 — plan 06 D10)
+    // =========================================================
+
+    /**
+     * Explicit onboarding trigger — the "Provision ZITADEL org" button on
+     * tenants whose link is missing, and the retry surface after a failed
+     * creation-time onboarding.
+     */
+    public function ssoOnboardAction()
+    {
+        $id = (int) $this->dispatcher->getParam('id');
+        $tenant = $this->fetchTenant($id);
+        if (!$tenant) {
+            $this->flashSession->error($this->locale->t('sysadmin.flash.tenant_not_found'));
+            return $this->response->redirect('/sysadmin/tenants');
+        }
+
+        $result = $this->di->get('zitadelProvisioningService')->onboardTenant($id);
+        $this->flashProvisioningResult($result, 'sysadmin.flash.sso_onboarded');
+        return $this->response->redirect('/sysadmin/tenants/edit/' . $id);
+    }
+
+    public function ssoUsersStoreAction()
+    {
+        $id = (int) $this->dispatcher->getParam('id');
+        $tenant = $this->fetchTenant($id);
+        $redirect = '/sysadmin/tenants/edit/' . $id;
+        if (!$tenant) {
+            $this->flashSession->error($this->locale->t('sysadmin.flash.tenant_not_found'));
+            return $this->response->redirect('/sysadmin/tenants');
+        }
+
+        $email = trim((string) $this->request->getPost('email', 'string', ''));
+        $displayName = trim((string) $this->request->getPost('display_name', 'string', ''));
+        $roles = $this->request->getPost('roles');
+
+        $assignments = [];
+        if (is_array($roles)) {
+            foreach ($roles as $system => $role) {
+                $system = trim((string) $system);
+                $role = trim((string) $role);
+                if ($system === '' || $role === '') {
+                    continue;
+                }
+                $assignments[$system] = $role;
+            }
+        }
+
+        if ($email === '' || $assignments === []) {
+            $this->flashSession->error($this->locale->t('sysadmin.flash.sso_user_invalid'));
+            return $this->response->redirect($redirect);
+        }
+
+        $result = $this->di->get('zitadelProvisioningService')->addSsoUser($id, $email, $displayName, $assignments);
+        $this->flashProvisioningResult($result, 'sysadmin.flash.sso_user_added');
+        return $this->response->redirect($redirect);
+    }
+
+    /**
+     * Retry convergence for every failed mirror row of one user.
+     */
+    public function ssoUsersRetryAction()
+    {
+        $id = (int) $this->dispatcher->getParam('id');
+        $redirect = '/sysadmin/tenants/edit/' . $id;
+        $email = trim((string) $this->request->getPost('email', 'string', ''));
+
+        $rows = $this->db->fetchAll(
+            "SELECT id FROM tenant_sso_users WHERE tenant_id = :tenant_id AND email = :email AND sync_status = :failed",
+            DbEnum::FETCH_ASSOC,
+            ['tenant_id' => $id, 'email' => $email, 'failed' => TenantSsoUsers::SYNC_FAILED]
+        );
+        if ($rows === []) {
+            $this->flashSession->error($this->locale->t('sysadmin.flash.sso_user_not_found'));
+            return $this->response->redirect($redirect);
+        }
+
+        $provisioning = $this->di->get('zitadelProvisioningService');
+        $errors = [];
+        foreach ($rows as $row) {
+            $result = $provisioning->retrySyncRow((int) $row['id']);
+            foreach ($result['errors'] as $error) {
+                $errors[] = $error;
+            }
+        }
+
+        if ($errors === []) {
+            $this->flashSession->success($this->locale->t('sysadmin.flash.sso_user_synced'));
+        } else {
+            $this->flashSession->error(implode(' — ', array_slice($errors, 0, 3)));
+        }
+        return $this->response->redirect($redirect);
+    }
+
+    /**
+     * Deprovision one user from this tenant across all satellites (plan 06 D8).
+     */
+    public function ssoUsersDeleteAction()
+    {
+        $id = (int) $this->dispatcher->getParam('id');
+        $redirect = '/sysadmin/tenants/edit/' . $id;
+        $email = trim((string) $this->request->getPost('email', 'string', ''));
+
+        if ($email === '') {
+            $this->flashSession->error($this->locale->t('sysadmin.flash.sso_user_not_found'));
+            return $this->response->redirect($redirect);
+        }
+
+        $result = $this->di->get('zitadelProvisioningService')->removeSsoUser($id, $email);
+        $this->flashProvisioningResult($result, 'sysadmin.flash.sso_user_removed');
+        return $this->response->redirect($redirect);
+    }
+
+    /**
+     * Best-effort onboarding reconcile shared by the creation hook, link
+     * store, and the explicit button. Returns a warning string on failure,
+     * null when onboarding converged (or has nothing to say).
+     */
+    private function runOnboardReconcile(int $tenantId): ?string
+    {
+        try {
+            $result = $this->di->get('zitadelProvisioningService')->onboardTenant($tenantId);
+        } catch (\Throwable $e) {
+            return $this->locale->t('sysadmin.flash.sso_onboard_failed') . ' ' . $e->getMessage();
+        }
+        if (!$result['ok']) {
+            return $this->locale->t('sysadmin.flash.sso_onboard_failed') . ' ' . implode('; ', array_slice($result['errors'], 0, 3));
+        }
+        return null;
+    }
+
+    /**
+     * Translate a provisioning-service result into flash messages: one
+     * success/warning/error summary, with technical detail appended for the
+     * operator audience (sysadmin is internal staff tooling).
+     */
+    private function flashProvisioningResult(array $result, string $successKey): void
+    {
+        $warnings = $result['warnings'] ?? [];
+        $errors = $result['errors'] ?? [];
+
+        if ($result['ok']) {
+            $this->flashSession->success($this->locale->t($successKey));
+        } else {
+            $this->flashSession->error(implode(' — ', array_slice($errors, 0, 3)));
+        }
+        foreach (array_slice($warnings, 0, 3) as $warning) {
+            $this->flashSession->warning($warning);
+        }
     }
 
     /**
@@ -1020,6 +1246,10 @@ class SysAdminController extends Controller
         $this->db->execute("DELETE FROM companies WHERE tenant_id = :tenant_id", ['tenant_id' => $id]);
         $this->db->execute("DELETE FROM tenant_system_links WHERE tenant_id = :tenant_id", ['tenant_id' => $id]);
         $this->db->execute("DELETE FROM tenant_user_map WHERE tenant_id = :tenant_id", ['tenant_id' => $id]);
+        // SSO mirror rows are central state. The ZITADEL org/grants themselves
+        // are deliberately left in place — tenant deletion does not deprovision
+        // the identity layer (documented gap in plan 06).
+        $this->db->execute("DELETE FROM tenant_sso_users WHERE tenant_id = :tenant_id", ['tenant_id' => $id]);
 
         // Notification rows keyed by the central tenant id.
         foreach (['user_channel_endpoints', 'user_notifications', 'user_notification_preferences', 'notification_tasks', 'notification_replies'] as $table) {

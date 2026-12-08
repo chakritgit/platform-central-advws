@@ -71,6 +71,11 @@ class ZitadelTask extends Task
         echo "  loginPolicyLink <idpId> [--org=<orgId>]      link IDP into a login policy\n";
         echo "  loginPolicyUnlink <idpId> [--org=<orgId>]    remove IDP link from a login policy\n";
         echo "  linkTenantOrg <tenantId> <orgId> [orgName]   central zitadel link + replication\n";
+        echo "  onboardTenant <tenantId>                     Stage 3: org + link + project grants\n";
+        echo "  addSsoUser <tenantId> <email> --role=sys:role [--name=…]  provision SSO user\n";
+        echo "  removeSsoUser <tenantId> <email> [--system=…]  revoke grants + converge removal\n";
+        echo "  ssoUsers <tenantId>                          list mirrored SSO assignments\n";
+        echo "  retrySsoUser <rowId>                         re-run convergence for one mirror row\n";
         echo "  provisionFixture <file.json>                 composite Stage 2 fixture setup\n";
         echo "  verifyFixture <file.json>                    automated matrix checks (PASS/FAIL)\n";
         echo "Flags: --dry-run  --yes  --password=…  --name=…\n";
@@ -779,6 +784,185 @@ class ZitadelTask extends Task
         echo 'RESULT link_synced=' . $this->bool($errors === []) . "\n";
         if ($errors !== []) {
             exit(1);
+        }
+    }
+
+    // =====================================================================
+    // Stage 3 — tenant onboarding + SSO user provisioning (plan 06)
+    // =====================================================================
+
+    /**
+     * Usage: php app/console.php zitadel onboardTenant <tenantId> [--dry-run] [--yes]
+     */
+    public function onboardTenantAction(): void
+    {
+        [$tenantId] = $this->requireArgs(['central-tenant-id']);
+        $this->guardProvisioningWrites();
+
+        $dryRun = isset($this->flags()['dry-run']);
+        $provisioning = $this->di->get('zitadelProvisioningService');
+        $result = $provisioning->onboardTenant((int) $tenantId, $dryRun);
+        $this->printProvisioningResult($result);
+        $this->printDryRunLog($provisioning->zitadel($dryRun));
+
+        echo 'RESULT onboard_ok=' . $this->bool($result['ok']) . "\n";
+        echo 'RESULT org_id=' . ($result['orgId'] ?? '') . "\n";
+        if (!$result['ok']) {
+            exit(1);
+        }
+    }
+
+    /**
+     * Usage: php app/console.php zitadel addSsoUser <tenantId> <email> --name="Display Name" --role=hr:admin [--role=crm:member] [--dry-run] [--yes]
+     */
+    public function addSsoUserAction(): void
+    {
+        [$tenantId, $email] = $this->requireArgs(['central-tenant-id', 'email']);
+        $this->guardProvisioningWrites();
+
+        $flags = $this->flags();
+        $assignments = $this->parseRoleAssignments();
+        $name = (string) ($flags['name'] ?? '');
+        $dryRun = isset($flags['dry-run']);
+
+        $provisioning = $this->di->get('zitadelProvisioningService');
+        $result = $provisioning->addSsoUser((int) $tenantId, $email, $name, $assignments, $dryRun);
+        $this->printProvisioningResult($result);
+        $this->printDryRunLog($provisioning->zitadel($dryRun));
+
+        echo 'RESULT provision_ok=' . $this->bool($result['ok']) . "\n";
+        echo 'RESULT zitadel_user_id=' . ($result['zitadelUserId'] ?? '') . "\n";
+        if (!$result['ok']) {
+            exit(1);
+        }
+    }
+
+    /**
+     * Usage: php app/console.php zitadel removeSsoUser <tenantId> <email> [--system=hr] [--dry-run] [--yes]
+     */
+    public function removeSsoUserAction(): void
+    {
+        [$tenantId, $email] = $this->requireArgs(['central-tenant-id', 'email']);
+        $this->guardProvisioningWrites();
+
+        $flags = $this->flags();
+        $system = isset($flags['system']) ? (string) $flags['system'] : null;
+        $dryRun = isset($flags['dry-run']);
+
+        $provisioning = $this->di->get('zitadelProvisioningService');
+        $result = $provisioning->removeSsoUser((int) $tenantId, $email, $system, $dryRun);
+        $this->printProvisioningResult($result);
+        $this->printDryRunLog($provisioning->zitadel($dryRun));
+
+        echo 'RESULT remove_ok=' . $this->bool($result['ok']) . "\n";
+        if (!$result['ok']) {
+            exit(1);
+        }
+    }
+
+    /**
+     * Usage: php app/console.php zitadel ssoUsers <tenantId>
+     */
+    public function ssoUsersAction(): void
+    {
+        [$tenantId] = $this->requireArgs(['central-tenant-id']);
+
+        $provisioning = $this->di->get('zitadelProvisioningService');
+        $rows = $provisioning->listSsoUsers((int) $tenantId);
+        if ($rows === []) {
+            echo "no SSO users mirrored for tenant {$tenantId}\n";
+        }
+        foreach ($rows as $row) {
+            echo "{$row['email']} [{$row['system']}] role={$row['role']} sync={$row['sync_status']}"
+                . " zitadel_user=" . ($row['zitadel_user_id'] ?? '-')
+                . " invited=" . ($row['invited_at'] ?? '-')
+                . ($row['last_error'] ? " error='{$row['last_error']}'" : '')
+                . "\n";
+        }
+        foreach ($provisioning->superAdminWarnings((int) $tenantId) as $warning) {
+            echo "WARN {$warning}\n";
+        }
+        echo 'RESULT rows=' . count($rows) . "\n";
+    }
+
+    /**
+     * Retry convergence for one mirror row (the CLI equivalent of the UI
+     * retry button). Usage: zitadel retrySsoUser <rowId> [--yes]
+     */
+    public function retrySsoUserAction(): void
+    {
+        [$rowId] = $this->requireArgs(['mirror-row-id']);
+        $this->guardProvisioningWrites();
+
+        $provisioning = $this->di->get('zitadelProvisioningService');
+        $result = $provisioning->retrySyncRow((int) $rowId);
+        $this->printProvisioningResult($result);
+
+        echo 'RESULT retry_ok=' . $this->bool($result['ok']) . "\n";
+        if (!$result['ok']) {
+            exit(1);
+        }
+    }
+
+    /**
+     * Combined write gate for provisioning commands: central DB writes AND
+     * zitadel API writes. Non-local targets need --yes; --dry-run bypasses
+     * both by construction.
+     */
+    private function guardProvisioningWrites(): void
+    {
+        $flags = $this->flags();
+        if (isset($flags['yes']) || isset($flags['dry-run'])) {
+            return;
+        }
+
+        $dbHost = (string) ($this->di->get('config')->database->host ?? '');
+        if (!in_array($dbHost, self::LOCAL_HOSTS, true)) {
+            $this->fail("refusing to WRITE against non-local database '{$dbHost}' without --yes (or use --dry-run)");
+        }
+
+        $this->loadEnvFallback();
+        $host = parse_url((string) (getenv('ZITADEL_BASE_URL') ?: getenv('ZITADEL_DOMAIN') ?: ''), PHP_URL_HOST) ?: '';
+        if ($host !== '' && !in_array($host, self::LOCAL_HOSTS, true)) {
+            $this->fail("refusing to WRITE against non-local zitadel instance '{$host}' without --yes (or use --dry-run)");
+        }
+    }
+
+    /**
+     * Parse repeatable --role=<system>:<role> flags into an assignment map.
+     *
+     * @return array<string,string>
+     */
+    private function parseRoleAssignments(): array
+    {
+        $assignments = [];
+        foreach ($this->dispatcher->getParams() as $param) {
+            if (!is_string($param) || !str_starts_with($param, '--role=')) {
+                continue;
+            }
+            $spec = substr($param, 7);
+            if (!str_contains($spec, ':')) {
+                $this->fail("invalid --role='{$spec}' — expected <system>:<role>, e.g. --role=hr:admin");
+            }
+            [$system, $role] = explode(':', $spec, 2);
+            $assignments[trim($system)] = trim($role);
+        }
+        if ($assignments === []) {
+            $this->fail('no --role=<system>:<role> assignment given');
+        }
+        return $assignments;
+    }
+
+    private function printProvisioningResult(array $result): void
+    {
+        foreach ($result['steps'] ?? [] as $step) {
+            echo "  {$step}\n";
+        }
+        foreach ($result['warnings'] ?? [] as $warning) {
+            echo "WARN {$warning}\n";
+        }
+        foreach ($result['errors'] ?? [] as $error) {
+            echo "ERROR {$error}\n";
         }
     }
 

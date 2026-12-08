@@ -441,6 +441,14 @@ $di->setShared('tenantLinkService', function () {
     return new TenantLinkService();
 });
 
+/**
+ * Zitadel tenant provisioning orchestration (Stage 3 — plan 06). Shared by
+ * the zitadel CLI task and the sysadmin tenants UI.
+ */
+$di->setShared('zitadelProvisioningService', function () {
+    return new ZitadelProvisioningService();
+});
+
 if (!function_exists('format_minutes')) {
     function format_minutes($totalMinutes)
     {

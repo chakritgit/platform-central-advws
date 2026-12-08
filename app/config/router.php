@@ -223,6 +223,24 @@ $router->addPost('/sysadmin/tenants/{id:[0-9]+}/links/delete/{link_id:[0-9]+}', 
     'action' => 'linksDelete'
 ]);
 
+// SSO user provisioning (Stage 3)
+$router->addPost('/sysadmin/tenants/{id:[0-9]+}/sso-onboard', [
+    'controller' => 'sys-admin',
+    'action' => 'ssoOnboard'
+]);
+$router->addPost('/sysadmin/tenants/{id:[0-9]+}/sso-users/store', [
+    'controller' => 'sys-admin',
+    'action' => 'ssoUsersStore'
+]);
+$router->addPost('/sysadmin/tenants/{id:[0-9]+}/sso-users/retry', [
+    'controller' => 'sys-admin',
+    'action' => 'ssoUsersRetry'
+]);
+$router->addPost('/sysadmin/tenants/{id:[0-9]+}/sso-users/delete', [
+    'controller' => 'sys-admin',
+    'action' => 'ssoUsersDelete'
+]);
+
 // Tenant admin users
 $router->addGet('/sysadmin/tenants/{id:[0-9]+}/users', [
     'controller' => 'sys-admin',

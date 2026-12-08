@@ -502,6 +502,20 @@ class TenantSyncService extends Injectable
         return $db;
     }
 
+    /**
+     * Public satellite connection for sibling services (SSO user provisioning)
+     * that write convergent rows into satellite databases. Returns null when
+     * the system has no configured database.
+     */
+    public function satelliteDb(string $system): ?\Phalcon\Db\Adapter\Pdo\Mysql
+    {
+        $dbName = $this->remoteDbName($system);
+        if ($dbName === '') {
+            return null;
+        }
+        return $this->remoteDb($system, $dbName);
+    }
+
     private function remoteDb(string $system, string $dbName): \Phalcon\Db\Adapter\Pdo\Mysql
     {
         if (!isset($this->remoteDbs[$system])) {
