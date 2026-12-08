@@ -1,6 +1,6 @@
 # Design — Federated SSO for Satellites & Multi-Tenancy
 
-Status: **Stage 2 partially validated** (org-to-tenant mapping sync and HR org-aware login implemented and deployed 2026-12-06; single-tenant production login validated 2026-12-06; multi-tenant picker/isolation validation pending).
+Status: **Stage 2 validated** (org-to-tenant mapping sync and HR org-aware login implemented and deployed 2026-12-06; single-tenant production login validated 2026-12-06; multi-tenant picker/isolation matrix validated 2026-12-08 — see §6.1).
 Depends on: `01-Implementation-Plan.md` (platform-central SSO, completed for the sandbox).
 First satellite candidate: **hr.advws.com**.
 
@@ -292,7 +292,7 @@ never creates satellite access — worst case a user exists but can do nothing.
 | Stage | Content | Exit criteria |
 |---|---|---|
 | 1 | hr.advws.com as federated OIDC client, **single tenant** (users in org `advws`), **scope: `admin_users` only** | implemented and first production login validated 2026-12-06; logout/deep-link negative-path matrix still open |
-| 2 | Org-per-tenant model: tenant orgs, project grants, tenant resolution per §2.3, tenant picker | single-tenant production path validated 2026-12-06 (org-scoped grant → replicated mapping → correct tenant); multi-tenant picker, deep-link, and cross-tenant isolation validation pending — needs a second tenant org |
+| 2 | Org-per-tenant model: tenant orgs, project grants, tenant resolution per §2.3, tenant picker | **validated 2026-12-08** — single-tenant path 2026-12-06, multi-tenant picker/isolation matrix 2026-12-08 (§6.1) |
 | 3 | Tenants-page provisioning automation (§4) + portal launchpad for staff | Add-SSO-user flow end-to-end from the UI; deprovisioning verified |
 | 4 | Hardening: scoped machine credential, back-channel logout evaluation, second satellite onboarded as template validation | Checklist TBD when we get here |
 | later | Employee-portal SSO (the `employees` population — every worker of every tenant) | explicitly out of v1 scope — same mechanism, much larger wave |
@@ -300,6 +300,55 @@ never creates satellite access — worst case a user exists but can do nothing.
 **v1 scope decision (2026-12-05): `admin_users` only.** hr.advws.com has two
 separate login populations — `admin_users` (HR staff, `/loginhrm`, RBAC) and
 `employees` (self-service portal, `/login`). Only the first is in scope.
+
+### 6.1 Stage 2 multi-tenant validation record (2026-12-08)
+
+Fixture: `resource/ZitadelIntegration/fixtures/stage2-second-tenant.json` against
+the production cloud instance, provisioned and verified with
+`zitadel provisionFixture` / `zitadel verifyFixture` (doc 04 automation).
+
+Scripted evidence — `verifyFixture` **58/58 PASS**:
+- orgs `zitadel-stage2-test` (`403028566322721085`), `zitadel-stage2-unlinked`,
+  and pre-existing `ADVWS-Tenant` all active, project grants covering the fixture
+  role set; provisioning fully idempotent (`created=false` throughout, zero
+  role-drift correction needed on the production `ADVWS-Tenant` grant);
+- all five personas exist exactly once instance-wide, homed in
+  `zitadel-stage2-test`, active, email verified — the cross-org instance-wide
+  user search correctness proof (doc 04 §1.1a);
+- cross-org grant shapes exact: `stage2.multi` carries `member` on the real
+  `ADVWS-Tenant` grant and `admin` on the fixture org grant, each referencing the
+  correct `projectGrantId`; negative persona `stage2.nogrants` confirmed grantless;
+- central tenant `zitadel-stage2-test` linked to its org
+  (`linkTenantOrg` → `link_synced=true`), replication evidence verified.
+
+HR-side: fixture seed SQL applied in the HR pod (SSO-only `admin_users` rows,
+`tenant_user_map` memberships per persona — including deliberate absence for
+`nomember`), verification SQL checklist clean.
+
+Browser matrix (operator-confirmed 2026-12-08):
+
+| Persona | Result |
+|---|---|
+| `stage2.multi` | picker shows both `zitadel-stage2-test` and `advws-plc`; lands in each |
+| `stage2.single` | no picker — auto-selects the single tenant |
+| `stage2.nomember` | no HR access despite valid grant — `tenant_user_map` is authoritative |
+| `stage2.unlinked` | unlinked org invisible in picker despite valid grant — unmapped orgs correctly ignored |
+| `stage2.nogrants` | rejected at the SSO boundary |
+| logout | round-trip regression confirmed working |
+
+Same-day enabling fix — **IDP lazy linking**: first-time SSO users now link
+silently by verified email (`autoLinking=EMAIL` on the Google template, applied
+via `zitadel configureGoogleIdp`). The `validation_failed` root cause (org-owned
+IDP linked only in the default org's custom login policy + either-or policy
+shadowing) is documented in doc 04 §1.6; the end-state is one instance-level
+Google template linked in the instance default policy and replicated into every
+org custom policy, inspectable/repairable via `zitadel loginPolicy`.
+
+Known leftovers: fixture users/orgs/tenants remain in production as test data
+(manual teardown per doc 04 — no automated delete paths); fixture user passwords
+were reset manually in Console (users pre-existed, so the fixture printed none);
+the org-owned Google template `402580236530678467` is orphaned but not yet
+deleted — verify no user links reference it before Console deletion.
 
 ---
 
