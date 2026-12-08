@@ -83,7 +83,7 @@ flow in v1 (documented as a Stage 3 hardening item).
 | `ensureOrg(string $name): array` | composite | search-before-create, returns `['id' => …, 'created' => bool]` |
 | `findProjectByName(string $name): ?array` | `POST /management/v1/projects/_search` | needed to resolve the `hr` project id |
 | `findProjectById(string $id): ?array` | `GET /management/v1/projects/{id}` | numeric project references |
-| `createProject(string $name): array` / `ensureProject(string $name): array` | `POST /management/v1/projects` / composite | creates resource projects such as `notification-hub` |
+| `createProject(string $name): array` / `ensureProject(string $name): array` | `POST /management/v1/projects` / composite | creates resource projects such as `notification-central` |
 | `listApps` / `findAppByName` | `POST /management/v1/projects/{id}/apps/_search` | idempotent application lookup |
 | `createNotificationPkceApp` / `updateNotificationPkceAppConfig` | `POST/PUT /management/v1/projects/{id}/apps…` | dedicated public user-agent PKCE client with JWT access tokens and no secret |
 | `grantProjectToOrg(string $projectId, string $orgId, array $roleKeys): array` | `POST /management/v1/projects/{id}/grants` | **the key org-tenancy operation**; response carries the project grant id |
@@ -147,7 +147,7 @@ idempotent (search-before-create) and print machine-checkable output lines
 Notification Hub HR-first slice commands:
 
 ```bash
-php app/console.php zitadel ensureProject notification-hub --yes
+php app/console.php zitadel ensureProject notification-central --yes
 php app/console.php zitadel ensureNotificationApp \
   402635188808486460 \
   hr-notification-spa \
@@ -312,6 +312,48 @@ into the validation record.
 
 Browser-interactive checks (Phase E, may be manual in pass 1):
 picker rendering, deep-link auto-selection, cross-tenant 403, logout round-trip.
+
+### 1.6 Login policy IDP links — either-or shadowing (correctness-critical)
+
+Hard-won knowledge from the 2026-12-08 `validation_failed` incident; verified
+against the ZITADEL backend source (`internal/query/idp_login_policy_link.go`,
+`apps/login/src/app/(login)/loginname/page.tsx`,
+`apps/login/src/lib/server/idp-linking.ts`):
+
+- **Active-IDP resolution is either-or, never merged.** The backend picks exactly
+  one login policy per org context: the org's custom policy if one exists,
+  otherwise the instance default (`ORDER BY is_default LIMIT 1`). The moment an
+  org gains a custom login policy, the instance default's IDP links stop applying
+  to it — they must be replicated into the org's links explicitly. ZITADEL
+  auto-creates such a custom policy when an org-level IDP is added in Console,
+  so this shadowing appears as a side effect of seemingly unrelated experiments.
+- **Org-owned IDPs can only ever be active inside their owning org.** Linking one
+  into another org's policy — or into the instance default policy of a
+  multi-tenant instance — is structurally broken: the login-time linking
+  validation (`validateIDPLinkingPermissions`) checks activeness in the *user's
+  home org* and fails with `validation_failed` for every cross-org user.
+  `zitadel loginPolicyLink` refuses these configurations outright.
+- **The loginname page renders IDP buttons in the org context of its URL
+  `organization` param, falling back to the instance default org** — even when
+  the underlying OIDC auth request carries a different org scope. The user search
+  and linking validation, however, run in the org inherited from the auth
+  request. These two contexts can therefore disagree, and when they do, the user
+  is offered IDPs that validation will reject.
+- **IDP lazy linking** (`autoLinking=EMAIL` on the IDP template) silently links a
+  pre-provisioned user on first SSO login when the external email is verified,
+  the ZITADEL email is verified, and the match is unambiguous *within the login
+  flow's org*. Configure with `zitadel configureGoogleIdp`; verify links with
+  `zitadel loginPolicy [--org=<id>]`.
+
+Reference end-state for this platform (achieved 2026-12-08): one instance-level
+Google IDP template, linked in the instance default policy **and replicated into
+every org custom policy** (including the default org `cdi-advws-test`); no
+org-owned Google templates. Inspect/repair is reproducible via
+`zitadel loginPolicy`, `zitadel loginPolicyLink`, `zitadel loginPolicyUnlink`.
+
+Stage 3 runbook rule: after **any** org login-policy customization (manual or
+scripted), re-inspect with `zitadel loginPolicy --org=<id>` — inheritance does
+not merge, so drift is silent until users hit `validation_failed`.
 
 ---
 
