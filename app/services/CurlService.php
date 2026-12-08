@@ -54,7 +54,9 @@ class CurlService {
         }else{
             $PARAMS_JSON = http_build_query($PARAMS);
         }
-        curl_setopt($ch, CURLOPT_POSTFIELDS, $PARAMS_JSON);
+        if (!in_array(strtoupper((string) $REQUEST_METHOD), ['GET', 'HEAD', 'DELETE'], true) || $PARAMS !== []) {
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $PARAMS_JSON);
+        }
 
         $verbose = null;
         //If Verbose mode = ON

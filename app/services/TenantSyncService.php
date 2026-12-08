@@ -44,7 +44,7 @@ class TenantSyncService extends Injectable
             `synced_at` datetime DEFAULT NULL,
             PRIMARY KEY (`tenant_public_id`, `zitadel_org_id`),
             KEY `idx_zitadel_org` (`zitadel_org_id`)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
 
     private const COLUMN_MAP = [
         'adc'         => ['key' => 'public_id', 'cols' => ['public_id', 'name', 'slug', 'status', 'plan', 'billing_email']],

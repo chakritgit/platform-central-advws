@@ -64,6 +64,10 @@ $di->setShared('tenantSyncService', function () {
     return new TenantSyncService();
 });
 
+$di->setShared('tenantLinkService', function () {
+    return new TenantLinkService();
+});
+
 
 // Register the application
 $console = new Console($di);
@@ -73,7 +77,9 @@ $params = array_slice($arguments, 2);
 
 $arguments = [
     'task' => $arguments[0] ?? null,
-    'action' => $arguments[1] ?? null,
+    // Phalcon 5's typed CLI router fatals on a null action — default to main
+    // so bare `php app/console.php <task>` prints the task's usage output.
+    'action' => $arguments[1] ?? 'main',
     'params' => $params
 ];
 
