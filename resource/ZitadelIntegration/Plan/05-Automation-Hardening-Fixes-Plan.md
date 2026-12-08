@@ -1,6 +1,7 @@
 # Zitadel Automation Hardening — Code Review Fixes Plan
 
-Status: **draft — not yet implemented**
+Status: **implemented and validated 2026-12-08** — all 12 fixes landed in commit `1fa6a5a`;
+`verifyFixture` regression holds at `SUMMARY pass=58 fail=0` (parity with the pre-hardening baseline)
 Created: 2026-12-08
 Related docs: `04-Stage2-Validation-Automation-Plan.md` (automation this hardens),
 `02-Satellite-Federated-SSO-and-Multi-Tenancy.md` (§2.1 satellite contract)
