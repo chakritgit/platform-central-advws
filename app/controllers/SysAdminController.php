@@ -162,6 +162,7 @@ class SysAdminController extends Controller
         $this->view->setVar('title', $this->locale->t('sysadmin.tenants.new'));
         $this->view->setVar('mode', 'create');
         $this->view->setVar('systems', TenantSystemLinks::SATELLITE_SYSTEMS);
+        $this->view->setVar('systemTypes', $this->systemTypeMap());
         $this->view->pick('sysadmin/tenants-action');
     }
 
@@ -239,11 +240,39 @@ class SysAdminController extends Controller
         $linkedSystems = array_column($links, 'system');
         $availableSystems = array_values(array_diff(TenantSystemLinks::SYSTEMS, $linkedSystems));
 
+        $syncSummary = [
+            'total'    => count($links),
+            'synced'   => 0,
+            'pending'  => 0,
+            'failed'   => 0,
+            'metadata' => 0,
+            'unlinked' => 0,
+        ];
+        foreach ($links as $link) {
+            $status = (string) ($link['sync_status'] ?? '');
+            if (in_array($status, ['synced', 'pending', 'failed', 'metadata', 'unlinked'], true)) {
+                $syncSummary[$status]++;
+            } else {
+                $syncSummary['pending']++;
+            }
+        }
+
+        $tenantStats = $this->db->fetchOne(
+            "SELECT " .
+            "(SELECT COUNT(*) FROM companies c WHERE c.tenant_id = :tenant_id_companies) AS companies_count, " .
+            "(SELECT COUNT(*) FROM tenant_user_map tum WHERE tum.tenant_id = :tenant_id_users) AS users_count",
+            DbEnum::FETCH_ASSOC,
+            ['tenant_id_companies' => $id, 'tenant_id_users' => $id]
+        ) ?: ['companies_count' => 0, 'users_count' => 0];
+
         $this->view->setVar('title', $this->locale->t('sysadmin.tenants.edit.title'));
         $this->view->setVar('mode', 'edit');
         $this->view->setVar('tenant', $tenant);
         $this->view->setVar('links', $links);
         $this->view->setVar('availableSystems', $availableSystems);
+        $this->view->setVar('systemTypes', $this->systemTypeMap());
+        $this->view->setVar('syncSummary', $syncSummary);
+        $this->view->setVar('tenantStats', $tenantStats);
         $this->view->pick('sysadmin/tenants-action');
     }
 
@@ -1059,56 +1088,26 @@ class SysAdminController extends Controller
     /**
      * Validate + persist one tenant_system_links row, then push the tenant
      * to the satellite. Returns a translated error message, null on success.
+     *
+     * Validation/upsert lives in TenantLinkService (shared with CLI automation);
+     * this method owns only the web-layer concerns: translation and the
+     * satellite sync invocation.
      */
     private function createLinkAndSync(int $tenantId, string $system, string $remotePublicId, string $remoteName): ?string
     {
-        if (!in_array($system, TenantSystemLinks::SYSTEMS, true)) {
-            return $this->locale->t('sysadmin.flash.link_invalid_system');
+        $linkService = $this->di->get('tenantLinkService');
+        $errorKey = $linkService->upsertLink($tenantId, $system, $remotePublicId, $remoteName);
+        if ($errorKey !== null) {
+            return $this->locale->t($errorKey);
         }
-
-        if ($remotePublicId === '' || mb_strlen($remotePublicId) > 64) {
-            return $this->locale->t('sysadmin.flash.link_remote_id_required');
-        }
-
-        $initialSyncStatus = TenantSystemLinks::isMetadataSystem($system)
-            ? TenantSystemLinks::SYNC_METADATA
-            : TenantSystemLinks::SYNC_PENDING;
-
-        // uq_tsl_system_remote (system, remote_public_id) is global — refuse to
-        // re-point a remote row that already belongs to another tenant.
-        $conflict = $this->db->fetchOne(
-            "SELECT tenant_id FROM tenant_system_links WHERE system = :system AND remote_public_id = :remote_public_id AND tenant_id != :tenant_id LIMIT 1",
-            DbEnum::FETCH_ASSOC,
-            ['system' => $system, 'remote_public_id' => $remotePublicId, 'tenant_id' => $tenantId]
-        );
-        if ($conflict) {
-            return $this->locale->t('sysadmin.flash.link_remote_in_use');
-        }
-
-        // uq_tsl_tenant_system (tenant_id, system) keeps 1:1 per system — an
-        // existing link for this system is updated rather than duplicated.
-        $this->db->execute(
-            "INSERT INTO tenant_system_links (public_id, tenant_id, system, remote_public_id, remote_name, sync_status, created_at, updated_at) " .
-            "VALUES (UUID(), :tenant_id, :system, :remote_public_id, :remote_name, :sync_status, NOW(), NOW()) " .
-            "ON DUPLICATE KEY UPDATE remote_public_id = VALUES(remote_public_id), remote_name = VALUES(remote_name), " .
-            "sync_status = VALUES(sync_status), last_error = NULL, updated_at = NOW()",
-            [
-                'tenant_id'        => $tenantId,
-                'system'           => $system,
-                'remote_public_id' => $remotePublicId,
-                'remote_name'      => $remoteName !== '' ? $remoteName : null,
-                'sync_status'      => $initialSyncStatus,
-            ]
-        );
-
-        $link = $this->db->fetchOne(
-            "SELECT id FROM tenant_system_links WHERE tenant_id = :tenant_id AND system = :system LIMIT 1",
-            DbEnum::FETCH_ASSOC,
-            ['tenant_id' => $tenantId, 'system' => $system]
-        );
 
         if (TenantSystemLinks::isMetadataSystem($system)) {
             return null;
+        }
+
+        $link = $linkService->findLink($tenantId, $system);
+        if (!$link) {
+            return $this->locale->t('sysadmin.flash.link_sync_failed', ['error' => 'link row missing after upsert']);
         }
 
         $result = $this->di->get('tenantSyncService')->syncLinkById((int) $link['id']);
@@ -1177,6 +1176,15 @@ class SysAdminController extends Controller
             DbEnum::FETCH_ASSOC,
             ['id' => $id]
         ) ?: null;
+    }
+
+    private function systemTypeMap(): array
+    {
+        $types = [];
+        foreach (TenantSystemLinks::SYSTEMS as $system) {
+            $types[$system] = TenantSystemLinks::isMetadataSystem($system) ? 'metadata' : 'satellite';
+        }
+        return $types;
     }
 
     private function fetchTenantByPublicId(?string $publicId): ?array

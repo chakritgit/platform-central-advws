@@ -11,6 +11,8 @@ provider for Platform Central. It is written against the knowledge base in
 |------|---------|
 | `01-Implementation-Plan.md` | Platform-central SSO plan: decisions, file-by-file changes, verification, rollback |
 | `02-Satellite-Federated-SSO-and-Multi-Tenancy.md` | Design contract for satellite SSO (hr.advws.com first): org-per-tenant model, claim contract, provisioning flow |
+| `03-Tenants-Action-UI-Improvement-Plan.md` | UI/UX implementation plan for the tenant create/edit screen: overview sidebar, provisioning cards, sync-health display, validation feedback |
+| `04-Stage2-Validation-Automation-Plan.md` | Automation plan for second-tenant Stage 2 validation (org/user/grant fixture provisioning + verification) designed so the API client becomes the Stage 3 core service |
 
 ## Status tracker
 
@@ -22,6 +24,7 @@ provider for Platform Central. It is written against the knowledge base in
 | 3 — Provisioning automation (Management API) | partially delivered — `../provision/provision.sh` automates initial setup; runtime provisioning service still pending (see doc 02 §4) — becomes critical-path for satellite rollout |
 | 4 — Cutover & validation | **substantially verified 2026-12-05** — JIT provisioning, role mapping, grantless-user rejection, verified-claims role source all confirmed in production (see validation matrix in doc 01); logout round-trip and member-role login unverified but descoped — platform-manager is internal staff-only |
 | Satellites — federated SSO & multi-tenancy | Stage 1 implemented in hr.advws.com and first production SSO login validated 2026-12-06; Stage 2 single-tenant production path validated 2026-12-06 (central `tenant_zitadel_orgs` replication + HR org-aware tenant resolution, `ZITADEL_ORG_TENANCY_ENABLED=true` live; corrected-org rebuild verified); remaining: second tenant org for picker/deep-link/cross-tenant isolation validation, logout regression, password-login cutover decision; Stage 3 provisioning automation still pending |
+| Tenant create/edit UI modernization | implemented 2026-12-08 — tenant create/edit UI modernized per doc 03; backend routes, POST fields, and sync/provisioning behavior unchanged |
 
 ## Architectural framing (confirmed 2026-12-05)
 

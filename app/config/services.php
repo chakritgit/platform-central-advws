@@ -437,6 +437,10 @@ $di->setShared('tenantSyncService', function () {
     return new TenantSyncService();
 });
 
+$di->setShared('tenantLinkService', function () {
+    return new TenantLinkService();
+});
+
 if (!function_exists('format_minutes')) {
     function format_minutes($totalMinutes)
     {

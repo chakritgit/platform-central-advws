@@ -1,0 +1,65 @@
+{
+  "tenant": {
+    "slug": "zitadel-stage2-test",
+    "name": "Zitadel Stage2 Test",
+    "orgName": "zitadel-stage2-test"
+  },
+  "project": "hr",
+  "roles": ["super-admin", "admin", "member"],
+  "otherTenantOrg": "ADVWS-Tenant",
+  "_notes": {
+    "otherTenantOrg": "the already-validated first tenant org (exists in Zitadel, never created by automation)",
+    "firstTenantSlug": "REPLACE the placeholder slug in hrMembership below with the real first tenant's HR slug before the production run",
+    "unlinkedOrg": "granted but NEVER linked in central — tests that unmapped orgs are ignored"
+  },
+  "unlinkedOrg": {
+    "orgName": "zitadel-stage2-unlinked"
+  },
+  "users": [
+    {
+      "email": "stage2.multi@advws.example.com",
+      "name": "Stage2 Multi",
+      "homeOrg": "zitadel-stage2-test",
+      "hrMembership": ["zitadel-stage2-test", "REPLACE-FIRST-TENANT-SLUG"],
+      "grants": [
+        { "org": "<first-tenant-org>", "role": "member" },
+        { "org": "zitadel-stage2-test", "role": "admin" }
+      ]
+    },
+    {
+      "email": "stage2.single@advws.example.com",
+      "name": "Stage2 Single",
+      "homeOrg": "zitadel-stage2-test",
+      "hrMembership": ["zitadel-stage2-test"],
+      "grants": [
+        { "org": "zitadel-stage2-test", "role": "member" }
+      ]
+    },
+    {
+      "email": "stage2.nomember@advws.example.com",
+      "name": "Stage2 NoMembership",
+      "homeOrg": "zitadel-stage2-test",
+      "hrMembership": [],
+      "grants": [
+        { "org": "zitadel-stage2-test", "role": "member" }
+      ]
+    },
+    {
+      "email": "stage2.unlinked@advws.example.com",
+      "name": "Stage2 UnlinkedOrg",
+      "homeOrg": "zitadel-stage2-test",
+      "hrMembership": ["zitadel-stage2-test"],
+      "grants": [
+        { "org": "zitadel-stage2-test", "role": "member" },
+        { "org": "zitadel-stage2-unlinked", "role": "member" }
+      ]
+    },
+    {
+      "email": "stage2.nogrants@advws.example.com",
+      "name": "Stage2 NoGrants",
+      "homeOrg": "zitadel-stage2-test",
+      "hrMembership": ["zitadel-stage2-test"],
+      "grants": []
+    }
+  ]
+}
