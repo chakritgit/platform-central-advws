@@ -28,8 +28,8 @@ USER root
 WORKDIR /app
 
 # 2. Install dependencies (Added openssh-server here)
-# --no-install-recommends shrinks the attack surface; upgrade picks up Debian security patches.
-RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
+# --no-install-recommends shrinks the attack surface; the late upgrade layer picks up Debian security patches.
+RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     librabbitmq-dev \
     libpq-dev \
@@ -70,11 +70,19 @@ COPY --from=frontend-builder /app/public /app/public
 
 # Set proper permissions for PHP-FPM
 # Note: Root needs access for SSH, but app files can belong to www-data
-RUN chown -R www-data:www-data /app
+RUN mkdir -p /app/cache \
+    && chown -R www-data:www-data /app
 
 # 4. Add the runtime script to handle ENV vars and start services
 COPY start.sh /usr/local/bin/start.sh
 RUN chmod +x /usr/local/bin/start.sh
+RUN sed -i -e 's|^pid = .*|pid = /tmp/php-fpm.pid|' /usr/local/etc/php-fpm.conf
+
+ARG SECURITY_UPDATE_CACHE_BUST=0
+RUN : "${SECURITY_UPDATE_CACHE_BUST}" \
+    && apt-get update \
+    && apt-get upgrade -y \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Expose PHP-FPM port. (The SSH port will be dynamic, but you map it at runtime)
 EXPOSE 9000

@@ -181,6 +181,74 @@
     <div id="toast-container"
         class="fixed top-0 left-0 right-0 z-50 pointer-events-none flex flex-col items-center pt-4"></div>
 
+    <div id="sysadmin-loading-indicator"
+        class="hidden fixed bottom-4 right-4 z-50 pointer-events-none"
+        role="status" aria-live="polite">
+        <div class="flex items-center gap-3 rounded-full border border-slate-200 bg-white/95 px-4 py-2.5 shadow-lg">
+            <i class="fas fa-circle-notch fa-spin text-blue-600" aria-hidden="true"></i>
+            <span class="text-sm font-medium text-slate-700 notosan">{{ t('common.loading') }}</span>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            const indicator = document.getElementById('sysadmin-loading-indicator');
+            if (!indicator) return;
+
+            let pendingCount = 0;
+
+            const start = function () {
+                pendingCount++;
+                indicator.classList.remove('hidden');
+            };
+
+            const stop = function () {
+                pendingCount = Math.max(0, pendingCount - 1);
+                if (pendingCount === 0) indicator.classList.add('hidden');
+            };
+
+            const reset = function () {
+                pendingCount = 0;
+                indicator.classList.add('hidden');
+            };
+
+            window.SysAdminLoading = { start: start, stop: stop, reset: reset };
+
+            if (window.fetch) {
+                const nativeFetch = window.fetch.bind(window);
+                window.fetch = function () {
+                    start();
+                    try {
+                        return nativeFetch.apply(null, arguments).finally(stop);
+                    } catch (error) {
+                        stop();
+                        throw error;
+                    }
+                };
+            }
+
+            const shouldSkipForm = function (form) {
+                return (form.target || '').toLowerCase() === '_blank' || form.dataset.noLoading === 'true';
+            };
+
+            document.addEventListener('submit', function (event) {
+                const form = event.target;
+                if (!(form instanceof HTMLFormElement) || shouldSkipForm(form) || event.defaultPrevented) return;
+                start();
+            });
+
+            const nativeSubmit = HTMLFormElement.prototype.submit;
+            HTMLFormElement.prototype.submit = function () {
+                if (!shouldSkipForm(this)) start();
+                return nativeSubmit.call(this);
+            };
+
+            window.addEventListener('pageshow', function (event) {
+                if (event.persisted) reset();
+            });
+        })();
+    </script>
+
     <script>
         document.addEventListener('DOMContentLoaded', function () {
             const toastContainer = document.getElementById('toast-container');
