@@ -122,11 +122,18 @@ Refactor into per-system adapters:
   seeded role (E4); never overwrite `password_hash`/`sso_subject`/`role_id`
   on existing rows; no tenant_user_map equivalent exists or is needed — the
   row's existence in the tenant IS the membership;
-- removal deletes the `(email, tenant)` row when it is SSO-created
-  (`sso_subject` set); keeps it when `sso_subject` is null (pre-existing
-  password user — membership revocation is then enforcement-only via the
-  zitadel grant, matching HR's philosophy that zitadel is the enforcement
-  layer).
+- removal **deactivates** rather than deletes (refined during
+  implementation): the row may own CRM records, so removal sets
+  `is_active=0` — reversible and referentially safe. It applies to rows
+  that are SSO-linked (`sso_subject` set) or central-provisioned, the
+  latter detected by a `!central!` password_hash provenance prefix —
+  necessary because CRM password hashes are unsalted sha256 hex, exactly
+  colliding in shape with a random garbage hash. Pre-existing password
+  users with neither marker are never touched: their access predates
+  central, and grant revocation is the enforcement layer for their SSO
+  path. Known gap: a provisioned user who sets a real password via CRM's
+  set-password flow before SSO-linking loses the marker — removal then
+  leaves the row active.
 
 ### E7. tenant_user_map absence means the mirror is the only membership record
 

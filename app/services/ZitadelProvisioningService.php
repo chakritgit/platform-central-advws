@@ -591,6 +591,19 @@ class ZitadelProvisioningService extends Injectable
      */
     private function pushSatelliteRows(string $system, array $tenant, string $email, string $displayName, string $role): void
     {
+        if ($system === 'crm') {
+            $this->pushCrmRows($system, $tenant, $email, $displayName, $role);
+            return;
+        }
+        $this->pushHrRows($system, $tenant, $email, $displayName, $role);
+    }
+
+    /**
+     * HR-shaped push — the validated fixture contract: one global admin_users
+     * row per email plus tenant_user_map membership rows.
+     */
+    private function pushHrRows(string $system, array $tenant, string $email, string $displayName, string $role): void
+    {
         $db = $this->di->get('tenantSyncService')->satelliteDb($system);
         if ($db === null) {
             throw new \RuntimeException("no satellite database configured for system '{$system}'");
@@ -641,8 +654,114 @@ class ZitadelProvisioningService extends Injectable
     }
 
     /**
-     * Remove the tenant membership in the satellite. The admin_users row is
-     * deliberately kept — other tenants may still reference it.
+     * CRM-shaped push (plan 07 E4/E6): one admin_users row per (email, tenant)
+     * — the row's existence in the tenant IS the membership, there is no map
+     * table. Never touches password_hash, sso_subject, or role_id of an
+     * existing row; re-provisioning reactivates a deactivated row because the
+     * operator is explicitly granting access again.
+     */
+    private function pushCrmRows(string $system, array $tenant, string $email, string $displayName, string $role): void
+    {
+        $db = $this->di->get('tenantSyncService')->satelliteDb($system);
+        if ($db === null) {
+            throw new \RuntimeException("no satellite database configured for system '{$system}'");
+        }
+
+        foreach (['admin_users', 'roles', 'tenants'] as $table) {
+            $exists = $db->fetchOne("SHOW TABLES LIKE '{$table}'", DbEnum::FETCH_NUM);
+            if (!$exists) {
+                throw new \RuntimeException("satellite '{$system}' has no {$table} table — contract incompatible, skipping");
+            }
+        }
+
+        $remoteTenant = $db->fetchOne(
+            "SELECT id FROM tenants WHERE public_id = :pid LIMIT 1",
+            DbEnum::FETCH_ASSOC,
+            ['pid' => (string) $tenant['public_id']]
+        );
+        if (!$remoteTenant) {
+            throw new \RuntimeException("tenant not replicated to '{$system}' yet — sync the tenant link first");
+        }
+        $remoteTenantId = (int) $remoteTenant['id'];
+
+        $existing = $db->fetchOne(
+            "SELECT id FROM admin_users WHERE email = :email AND tenant_id = :tid LIMIT 1",
+            DbEnum::FETCH_ASSOC,
+            ['email' => $email, 'tid' => $remoteTenantId]
+        );
+        if ($existing) {
+            // Name converges and access is explicitly (re)granted; credentials,
+            // SSO linkage, and role assignment never do.
+            $db->execute(
+                "UPDATE admin_users SET name = :name, is_active = 1 WHERE id = :id",
+                ['name' => $displayName, 'id' => (int) $existing['id']]
+            );
+            return;
+        }
+
+        $roleId = $this->ensureCrmSeedRole($db, $remoteTenantId, $role);
+        // Garbage credential with a provenance prefix: CRM password hashes are
+        // sha256 hex (shape-identical to a random hash), so the '!central!'
+        // marker is the only reliable way to tell central-provisioned rows
+        // apart at removal time. It can never collide with a real login.
+        $garbageHash = '!central!' . hash('sha256', (string) random_bytes(32));
+        $db->execute(
+            "INSERT INTO admin_users (public_id, tenant_id, name, email, password_hash, auth_provider, role_id, is_active) " .
+            "VALUES (UUID(), :tid, :name, :email, :hash, 'local', :role_id, 1)",
+            [
+                'tid' => $remoteTenantId,
+                'name' => $displayName,
+                'email' => $email,
+                'hash' => $garbageHash,
+                'role_id' => $roleId,
+            ]
+        );
+    }
+
+    /**
+     * Find-or-create the tenant-scoped seed role for a zitadel coarse role
+     * (plan 07 E4). Tenant admins may edit these roles freely afterwards —
+     * they are normal CRM roles; central only bootstraps the assignment.
+     * Note: roles has no (tenant_id, name) unique key, so a perfectly
+     * concurrent first push could duplicate the row — cosmetically harmless,
+     * and impossible in the operator-driven flow.
+     */
+    private function ensureCrmSeedRole($db, int $remoteTenantId, string $zitadelRole): int
+    {
+        $isAdmin = in_array($zitadelRole, ['super-admin', 'admin'], true);
+        $roleName = $isAdmin ? 'SSO Admin' : 'SSO Member';
+
+        $existing = $db->fetchOne(
+            "SELECT id FROM roles WHERE tenant_id = :tid AND name = :name LIMIT 1",
+            DbEnum::FETCH_ASSOC,
+            ['tid' => $remoteTenantId, 'name' => $roleName]
+        );
+        if ($existing) {
+            return (int) $existing['id'];
+        }
+
+        // Snapshot of CRM PermissionMap::MODULES read-side (2026-12) — admin
+        // territory modules (security, settings, audit_logs, integrations,
+        // automations, custom_objects, development_tracker) deliberately
+        // excluded. SSO Member is a read-only bootstrap; the tenant admin
+        // reassigns or edits as needed.
+        $memberRead = [
+            'leads.read', 'contacts.read', 'accounts.read', 'opportunities.read',
+            'products.read', 'quotations.read', 'activities.read', 'inbox.read',
+            'dashboard.read', 'sales_dashboard.read', 'reports.read', 'support.read',
+        ];
+        $permissions = $isAdmin ? ['*'] : $memberRead;
+
+        $db->execute(
+            "INSERT INTO roles (public_id, tenant_id, name, permissions, created_at) VALUES (UUID(), :tid, :name, :perms, NOW())",
+            ['tid' => $remoteTenantId, 'name' => $roleName, 'perms' => json_encode($permissions)]
+        );
+        return (int) $db->lastInsertId();
+    }
+
+    /**
+     * Remove the tenant membership in the satellite. HR keeps the admin_users
+     * row deliberately — other tenants may still reference it.
      */
     private function pullSatelliteMembership(string $system, array $tenant, string $email): void
     {
@@ -651,11 +770,40 @@ class ZitadelProvisioningService extends Injectable
             throw new \RuntimeException("no satellite database configured for system '{$system}'");
         }
 
+        if ($system === 'crm') {
+            $this->pullCrmMembership($db, $tenant, $email);
+            return;
+        }
+
         $db->execute(
             "DELETE tum FROM tenant_user_map tum " .
             "JOIN admin_users au ON au.id = tum.admin_user_id " .
             "JOIN tenants t ON t.id = tum.tenant_id " .
             "WHERE au.email = :email AND t.public_id = :pid",
+            ['email' => $email, 'pid' => (string) $tenant['public_id']]
+        );
+    }
+
+    /**
+     * CRM membership removal (plan 07 E6): in CRM the row IS the membership,
+     * and it may own records — so removal deactivates rather than deletes,
+     * which is reversible and referentially safe. Deactivation applies to
+     * rows that are SSO-linked (sso_subject set) or central-provisioned
+     * (the '!central!' password_hash provenance marker). Pre-existing
+     * password users with neither marker are left untouched — their access
+     * predates and is independent of central, and zitadel grant revocation
+     * is the enforcement layer for their SSO path. Known gap: a
+     * central-provisioned user who sets a real password through CRM's
+     * set-password flow before ever SSO-linking loses the marker — removal
+     * then leaves the row active (documented in plan 07).
+     */
+    private function pullCrmMembership($db, array $tenant, string $email): void
+    {
+        $db->execute(
+            "UPDATE admin_users au JOIN tenants t ON t.id = au.tenant_id " .
+            "SET au.is_active = 0 " .
+            "WHERE au.email = :email AND t.public_id = :pid " .
+            "AND (au.sso_subject IS NOT NULL OR au.password_hash LIKE '!central!%')",
             ['email' => $email, 'pid' => (string) $tenant['public_id']]
         );
     }
