@@ -261,7 +261,7 @@ class ZitadelTask extends Task
      * and a server-side web SSO app whose non-URI OIDC settings are mirrored
      * from the validated template satellite's live app.
      *
-     * Usage: php app/console.php zitadel provisionSatellite <system> <domain> [--template=hr] [--dry-run|--yes]
+     * Usage: php app/console.php zitadel provisionSatellite <system> <domain> [--template=hr] [--callback-path=/api/sso/callback] [--dry-run|--yes]
      * Example: php app/console.php zitadel provisionSatellite crm crm.advws.com --dry-run
      */
     public function provisionSatelliteAction(): void
@@ -313,8 +313,16 @@ class ZitadelTask extends Task
         }
 
         // 4. find-or-create the satellite web app — the client secret prints
-        //    exactly once, at creation.
-        $redirectUris = ["https://{$domain}/sso/callback"];
+        //    exactly once, at creation. CRM/Executive ingress proxies only
+        //    /api/* to PHP, so their callbacks cannot use the contract's
+        //    top-level /sso/callback path (CRM production defect 2026-12-09).
+        $callbackPath = isset($flags['callback-path']) && is_string($flags['callback-path'])
+            ? trim($flags['callback-path'])
+            : $this->defaultSatelliteCallbackPath($system);
+        if (!preg_match('#^/[A-Za-z0-9/_-]+$#', $callbackPath)) {
+            $this->fail("callback path must be an absolute URL path without query/fragment; got '{$callbackPath}'");
+        }
+        $redirectUris = ["https://{$domain}{$callbackPath}"];
         $postLogoutRedirectUris = ["https://{$domain}/"];
         $app = $service->findAppByName($projectId, $domain);
 
@@ -340,6 +348,16 @@ class ZitadelTask extends Task
         $this->printDryRunLog($service);
         echo 'RESULT project_id=' . $projectId . "\n";
         echo 'RESULT satellite=' . $system . ' domain=' . $domain . "\n";
+    }
+
+    /**
+     * Satellites whose production ingress forwards only /api/* to PHP must
+     * register the OIDC callback below /api; otherwise the SPA fallback serves
+     * the callback and the authorization response never reaches Phalcon.
+     */
+    private function defaultSatelliteCallbackPath(string $system): string
+    {
+        return in_array($system, ['crm', 'executive'], true) ? '/api/sso/callback' : '/sso/callback';
     }
 
     // =====================================================================
