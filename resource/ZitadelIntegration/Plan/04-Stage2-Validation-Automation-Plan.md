@@ -164,6 +164,22 @@ command prints the public PKCE `client_id` required by the Notification Hub's
 `ZITADEL_CLIENT_SYSTEM_MAP`. It never prints or requires a client secret because
 the app is created with `OIDC_AUTH_METHOD_TYPE_NONE`.
 
+The desired notification-client configuration includes
+`accessTokenRoleAssertion=true`; without it ZITADEL omits project role claims
+from JWT access tokens even when `urn:zitadel:iam:org:projects:roles` and the
+product-project audience are requested. Apps created before this correction
+must be reconciled once:
+
+```bash
+php app/console.php zitadel ensureNotificationApp \
+  402635188808486460 \
+  hr-notification-spa \
+  https://hr.advws.com/notifications/callback \
+  https://hr.advws.com/ \
+  --reconcile \
+  --yes
+```
+
 `ensureProject` is find-or-create, not a rename. If an existing `notification-hub`
 project must become `notification-central` while preserving its ID, applications,
 and grants, use `zitadel projectInfo` to confirm the source/target state first,
