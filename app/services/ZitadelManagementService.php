@@ -419,6 +419,133 @@ class ZitadelManagementService
         );
     }
 
+    // =====================================================================
+    // Project roles and satellite web SSO apps
+    // =====================================================================
+
+    public function listProjectRoles(string $projectId): array
+    {
+        return $this->pagedSearch(
+            '/management/v1/projects/' . rawurlencode($projectId) . '/roles/_search',
+            ['query' => ['offset' => '0', 'limit' => 100, 'asc' => true]],
+            true
+        );
+    }
+
+    public function addProjectRole(string $projectId, string $roleKey, string $displayName): array
+    {
+        return $this->request(
+            'POST',
+            '/management/v1/projects/' . rawurlencode($projectId) . '/roles',
+            ['roleKey' => $roleKey, 'displayName' => $displayName],
+            true,
+            true
+        );
+    }
+
+    /**
+     * Idempotent per-key role ensure. Roles are keyed inside a project and
+     * never updated — an existing key is left exactly as-is.
+     *
+     * @return array<string, array{created: bool}>
+     */
+    public function ensureProjectRoles(string $projectId, array $roleKeys): array
+    {
+        $existing = [];
+        foreach ($this->listProjectRoles($projectId) as $role) {
+            $key = (string) ($role['key'] ?? $role['roleKey'] ?? '');
+            if ($key !== '') {
+                $existing[$key] = true;
+            }
+        }
+
+        $result = [];
+        foreach ($roleKeys as $roleKey) {
+            $roleKey = (string) $roleKey;
+            if ($roleKey === '') {
+                continue;
+            }
+            if (isset($existing[$roleKey])) {
+                $result[$roleKey] = ['created' => false];
+                continue;
+            }
+            $displayName = trim(ucwords(str_replace(['-', '_'], ' ', $roleKey)));
+            $this->addProjectRole($projectId, $roleKey, $displayName !== '' ? $displayName : $roleKey);
+            $result[$roleKey] = ['created' => true];
+        }
+        return $result;
+    }
+
+    /**
+     * OIDC config for a server-side satellite web app (client-secret BASIC,
+     * auth-code flow, role assertions on). When a template config is given
+     * (e.g. the validated hr app's live oidcConfig), its non-URI settings are
+     * copied verbatim — URIs always come from the arguments.
+     */
+    public function webSsoConfigBody(array $redirectUris, array $postLogoutRedirectUris, array $additionalOrigins = [], ?array $templateConfig = null): array
+    {
+        $defaults = [
+            'responseTypes' => ['OIDC_RESPONSE_TYPE_CODE'],
+            'grantTypes' => ['OIDC_GRANT_TYPE_AUTHORIZATION_CODE'],
+            'appType' => 'OIDC_APP_TYPE_WEB',
+            'authMethodType' => 'OIDC_AUTH_METHOD_TYPE_BASIC',
+            'version' => 'OIDC_VERSION_1_0',
+            'devMode' => false,
+            'accessTokenType' => 'OIDC_TOKEN_TYPE_BEARER',
+            'accessTokenRoleAssertion' => false,
+            'idTokenRoleAssertion' => true,
+            'idTokenUserinfoAssertion' => true,
+            'clockSkew' => '0s',
+            'skipNativeAppSuccessPage' => false,
+        ];
+
+        $copiable = [
+            'responseTypes', 'grantTypes', 'appType', 'authMethodType', 'version',
+            'devMode', 'accessTokenType', 'accessTokenRoleAssertion',
+            'idTokenRoleAssertion', 'idTokenUserinfoAssertion', 'clockSkew',
+        ];
+        $body = $defaults;
+        if (is_array($templateConfig) && $templateConfig !== []) {
+            foreach ($copiable as $key) {
+                if (array_key_exists($key, $templateConfig)) {
+                    $value = $templateConfig[$key];
+                    if (is_string($value) && ctype_digit($value)) {
+                        continue; // never copy raw enum ints — keep the named default
+                    }
+                    $body[$key] = $value;
+                }
+            }
+        }
+
+        $body['redirectUris'] = array_values($redirectUris);
+        $body['postLogoutRedirectUris'] = array_values($postLogoutRedirectUris);
+        $body['additionalOrigins'] = array_values($additionalOrigins);
+        return $body;
+    }
+
+    /**
+     * Create a server-side satellite web SSO app. The response carries the
+     * client secret exactly once — callers must surface it immediately.
+     */
+    public function createWebSsoApp(string $projectId, string $name, array $redirectUris, array $postLogoutRedirectUris, array $additionalOrigins = [], ?array $templateConfig = null): array
+    {
+        $body = ['name' => $name]
+            + $this->webSsoConfigBody($redirectUris, $postLogoutRedirectUris, $additionalOrigins, $templateConfig);
+
+        $response = $this->request(
+            'POST',
+            '/management/v1/projects/' . rawurlencode($projectId) . '/apps/oidc',
+            $body,
+            true,
+            true
+        );
+
+        if ($this->isDryRunResponse($response)) {
+            return ['appId' => 'dry-run-app', 'clientId' => 'dry-run-client', 'dryRun' => true];
+        }
+        return $response;
+    }
+
     public function isOidcApp(array $app): bool
     {
         return $this->oidcConfig($app) !== [];

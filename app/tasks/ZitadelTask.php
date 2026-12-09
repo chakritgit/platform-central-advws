@@ -255,6 +255,93 @@ class ZitadelTask extends Task
         echo 'RESULT app_id=' . $appId . ' client_id=' . $clientId . ' created=false updated=' . $this->bool($updated) . "\n";
     }
 
+    /**
+     * Provision a new satellite's ZITADEL-side production objects end-to-end:
+     * project (with the doc 02 §2.1 enforcement flags), the coarse role set,
+     * and a server-side web SSO app whose non-URI OIDC settings are mirrored
+     * from the validated template satellite's live app.
+     *
+     * Usage: php app/console.php zitadel provisionSatellite <system> <domain> [--template=hr] [--dry-run|--yes]
+     * Example: php app/console.php zitadel provisionSatellite crm crm.advws.com --dry-run
+     */
+    public function provisionSatelliteAction(): void
+    {
+        [$system, $domain] = $this->requireArgs(['system', 'satellite-domain']);
+        if (!preg_match('/^[a-z0-9-]+$/', $system)) {
+            $this->fail("system must be a lowercase slug; got '{$system}'");
+        }
+        if (!preg_match('/^[a-z0-9.-]+\.[a-z]{2,}$/', $domain)) {
+            $this->fail("domain must be a bare host like crm.advws.com; got '{$domain}'");
+        }
+
+        $flags = $this->flags();
+        $templateSystem = isset($flags['template']) && is_string($flags['template']) ? $flags['template'] : 'hr';
+
+        $service = $this->makeService(true);
+        $this->applyOwnerOrgContext($service);
+
+        // 1. project with the satellite enforcement flags
+        $project = $service->ensureSatelliteProject($system);
+        $projectId = (string) $project['id'];
+        echo "project '{$system}' id: {$projectId} created=" . $this->bool((bool) $project['created']) . "\n";
+
+        // 2. coarse role set (doc 02 §2.2)
+        $roles = $service->ensureProjectRoles($projectId, ['super-admin', 'admin', 'member']);
+        foreach ($roles as $roleKey => $info) {
+            echo "  role {$roleKey} created=" . $this->bool((bool) $info['created']) . "\n";
+        }
+
+        // 3. template OIDC config from the validated template satellite's app
+        $templateConfig = null;
+        $templateProject = $service->findProjectByName($templateSystem);
+        if ($templateProject !== null) {
+            $templateProjectId = ZitadelManagementService::projectId($templateProject);
+            foreach ($service->listApps($templateProjectId) as $tplApp) {
+                if (!$service->isOidcApp($tplApp)) {
+                    continue;
+                }
+                $cfg = $tplApp['oidcConfig'] ?? $tplApp['oidc_config'] ?? [];
+                if (is_array($cfg) && $cfg !== []) {
+                    $templateConfig = $cfg;
+                    echo "template config: app '" . ($tplApp['name'] ?? '?') . "' in project '{$templateSystem}'\n";
+                    break;
+                }
+            }
+        }
+        if ($templateConfig === null) {
+            echo "WARN no readable OIDC app in template project '{$templateSystem}' — falling back to built-in web SSO defaults\n";
+        }
+
+        // 4. find-or-create the satellite web app — the client secret prints
+        //    exactly once, at creation.
+        $redirectUris = ["https://{$domain}/sso/callback"];
+        $postLogoutRedirectUris = ["https://{$domain}/"];
+        $app = $service->findAppByName($projectId, $domain);
+
+        if ($app !== null) {
+            $appId = (string) ($app['id'] ?? $app['appId'] ?? $app['app_id'] ?? '');
+            $config = $app['oidcConfig'] ?? $app['oidc_config'] ?? [];
+            $clientId = (string) ($config['clientId'] ?? $config['client_id'] ?? '');
+            echo "app '{$domain}' id: {$appId} client_id={$clientId} created=false\n";
+            echo "NOTE app already exists — no secret reprint; rotate in Console if lost. Verify its config matches the template manually.\n";
+        } else {
+            $created = $service->createWebSsoApp($projectId, $domain, $redirectUris, $postLogoutRedirectUris, [], $templateConfig);
+            $appId = (string) ($created['appId'] ?? $created['app_id'] ?? '');
+            $clientId = (string) ($created['clientId'] ?? $created['client_id'] ?? '');
+            $clientSecret = (string) ($created['clientSecret'] ?? $created['client_secret'] ?? '');
+            echo "app '{$domain}' id: {$appId} created=true\n";
+            if ($clientSecret !== '') {
+                echo "CLIENT_ID={$clientId}\n";
+                echo "CLIENT_SECRET={$clientSecret}\n";
+                echo "NOTE the client secret prints exactly once — store it in the satellite's secret manager now.\n";
+            }
+        }
+
+        $this->printDryRunLog($service);
+        echo 'RESULT project_id=' . $projectId . "\n";
+        echo 'RESULT satellite=' . $system . ' domain=' . $domain . "\n";
+    }
+
     // =====================================================================
     // User commands
     // =====================================================================
