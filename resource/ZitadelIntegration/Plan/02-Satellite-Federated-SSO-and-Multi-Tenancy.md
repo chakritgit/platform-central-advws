@@ -1,6 +1,6 @@
 # Design — Federated SSO for Satellites & Multi-Tenancy
 
-Status: **Stage 2 validated** (org-to-tenant mapping sync and HR org-aware login implemented and deployed 2026-12-06; single-tenant production login validated 2026-12-06; multi-tenant picker/isolation matrix validated 2026-12-08 — see §6.1).
+Status: **Stage 3 validated** (org-to-tenant mapping sync and HR org-aware login deployed 2026-12-06; multi-tenant picker/isolation matrix validated 2026-12-08 — §6.1; tenants-page provisioning automation validated end-to-end 2026-12-09 — §6.2).
 Depends on: `01-Implementation-Plan.md` (platform-central SSO, completed for the sandbox).
 First satellite candidate: **hr.advws.com**.
 
@@ -293,7 +293,7 @@ never creates satellite access — worst case a user exists but can do nothing.
 |---|---|---|
 | 1 | hr.advws.com as federated OIDC client, **single tenant** (users in org `advws`), **scope: `admin_users` only** | implemented and first production login validated 2026-12-06; logout/deep-link negative-path matrix still open |
 | 2 | Org-per-tenant model: tenant orgs, project grants, tenant resolution per §2.3, tenant picker | **validated 2026-12-08** — single-tenant path 2026-12-06, multi-tenant picker/isolation matrix 2026-12-08 (§6.1) |
-| 3 | Tenants-page provisioning automation (§4) + portal launchpad for staff | Add-SSO-user flow end-to-end from the UI; deprovisioning verified |
+| 3 | Tenants-page provisioning automation (§4) + portal launchpad for staff | **provisioning validated 2026-12-09** — Add-SSO-user flow end-to-end from CLI and UI, deprovisioning verified (§6.2); portal launchpad not yet built |
 | 4 | Hardening: scoped machine credential, back-channel logout evaluation, second satellite onboarded as template validation | Checklist TBD when we get here |
 | later | Employee-portal SSO (the `employees` population — every worker of every tenant) | explicitly out of v1 scope — same mechanism, much larger wave |
 
@@ -349,6 +349,31 @@ Known leftovers: fixture users/orgs/tenants remain in production as test data
 were reset manually in Console (users pre-existed, so the fixture printed none);
 the org-owned Google template `402580236530678467` is orphaned but not yet
 deleted — verify no user links reference it before Console deletion.
+
+### 6.2 Stage 3 provisioning validation record (2026-12-09)
+
+Tenants-page provisioning automation (§4) implemented per plan 06 and validated
+against production on the stage2 test tenant (central id 2). Full evidence in
+`06-Stage3-Provisioning-Automation-Plan.md` → Validation record; summary:
+
+- **onboarding idempotent** — re-running against the already-linked tenant
+  reconciles clean (org + grant `created=false`, replication triggered);
+- **Add-SSO-user end-to-end** — user created in the tenant org, invite mail
+  confirmed delivered (the `invite_code`-on-verified-email uncertainty is
+  resolved), grant created in tenant-org context, HR `admin_users` /
+  `tenant_user_map` rows pushed in the exact validated contract shape
+  (`auth_provider='local'`, `sso_subject=NULL` pre-first-login, no credential
+  overwrite), mirror row `synced`;
+- **first-ever fully automation-provisioned login** operator-confirmed at
+  hr.advws.com — no manual step anywhere in the chain;
+- **deprovisioning verified** — exactly one grant revoked
+  (`projectGrantId`-precise matching: other-tenant grants in the same project
+  untouchable), satellite membership removed, mirror rows deleted; the ZITADEL
+  identity intentionally survives;
+- **UI smoke passed** — SSO users card on the tenant edit page renders correct
+  state; browser delete action round-trips the service correctly; web-container
+  ZITADEL env confirmed present;
+- **regression clean** — `verifyFixture` still 58/58.
 
 ---
 

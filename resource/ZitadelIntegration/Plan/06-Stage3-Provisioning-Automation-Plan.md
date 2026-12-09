@@ -1,6 +1,6 @@
 # Stage 3 — Tenant Provisioning Automation Implementation Plan
 
-Status: **in implementation** — created 2026-12-08
+Status: **validated** — created 2026-12-08, validated in production 2026-12-09 (see validation record at the end)
 Related docs: `02-Satellite-Federated-SSO-and-Multi-Tenancy.md` §4 (the design
 this implements), `04-Stage2-Validation-Automation-Plan.md` (the API client
 discipline), `05-Automation-Hardening-Fixes-Plan.md` (hardened service baseline)
@@ -236,3 +236,58 @@ S5  live CLI validation vs stage2 tenant       → evidence for the record
 S6  web wiring (controller + UI + tenant hook)
 S7  validation record + doc updates
 ```
+
+## Validation record (2026-12-09)
+
+All verification-plan steps passed against the production cloud instance and the
+stage2 test tenant (central id 2, `zitadel-stage2-test`):
+
+**CLI dry-run evidence** — exact API shapes with org-context annotations, zero
+writes: user creation in the tenant org (`POST /v2/users/human` with
+`organization.orgId` = tenant org), invite via `POST /v2/users/{id}/invite_code`,
+user grant correctly scoped `[org: <tenant-org>]` on the management API.
+
+**Onboarding idempotency** — `onboardTenant` against the already-linked tenant
+reconciled clean: org `403028566322721085` and project grant `403028570936468745`
+both `created=false`, link upserted, org-directory replication triggered.
+
+**Add-SSO-user end-to-end** — `chakrit+stage3test@advws.com` (zitadel user
+`403089033992894036`) created homed in the tenant org; invite mail triggered and
+**confirmed delivered** — resolving the open uncertainty whether `invite_code`
+works for users created with a pre-verified email (it does); grant created;
+mirror row `synced`; HR satellite rows pushed. HR rows verified in the exact
+validated contract shape: `admin_users.auth_provider='local'`,
+`sso_subject=NULL` pre-first-login, garbage password hash written on insert
+only, `tenant_user_map` role `tenant_admin` on `zitadel-stage2-test`.
+
+**First-login proof** — operator-confirmed browser login at hr.advws.com after
+invite completion: landed in `zitadel-stage2-test` with admin access. First
+ever fully automation-provisioned user — no manual step anywhere in the chain.
+
+**Idempotent convergence** — re-add after deprovisioning correctly reported
+`created=false`, skipped the invite (D4: exactly once, on creation), recreated
+only the missing grant, re-synced satellite rows.
+
+**Deprovisioning** — dry-run showed exactly **1** grant targeted for revocation
+(the `projectGrantId`-precise matching cross-tenant safety proof); live run
+revoked the grant, removed the HR membership row, deleted the mirror row. The
+ZITADEL user intentionally survives (visible in Console) — by design, since the
+identity may hold grants for other tenants.
+
+**Web UI smoke** — SSO users card on the tenant edit page renders correct state
+(empty state, super-admin advisory warning, add form with per-satellite role
+selectors); the browser delete action round-tripped the service — grants
+revoked and memberships converged. Web-container ZITADEL env confirmed working
+(no CONFIG_MISSING).
+
+**Regression** — `verifyFixture` still **pass=58 fail=0**: the stage2 fixture
+personas are untouched by the provisioning automation.
+
+Implementation notes recorded in `AGENTS.md`: the dual DI registration trap
+(`services.php` vs `console.php` — commit `1311949`) and the Phalcon 5.23 volt
+parser quirk (nested `{% for %}` inside `{% if %}…{% elseif %}` chains).
+
+Known leftovers: the super-admin seeding rule is advisory-only by design (D11)
+and stage2 currently has none; re-provisioning an existing ZITADEL user never
+resends the invite (manual Console resend, or delete+recreate the user, is the
+documented escape); the zitadel username derives with `+` → `-` (cosmetic only).
