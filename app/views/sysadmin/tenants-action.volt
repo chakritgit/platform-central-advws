@@ -508,6 +508,193 @@
                     </div>
                     {% endif %}
                 </div>
+
+                {# ============ SSO users (Stage 3 — plan 06 D10) ============ #}
+                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                    <div class="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-start gap-3">
+                        <div class="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+                            <i class="fas fa-key"></i>
+                        </div>
+                        <div class="flex-1 min-w-0">
+                            <h2 class="text-base font-semibold text-slate-900 notosan">{{ t('sysadmin.sso_users.title') }}</h2>
+                            <p class="text-xs text-slate-500 mt-0.5">{{ t('sysadmin.sso_users.subtitle') }}</p>
+                        </div>
+                        {% if not ssoZitadelLinked %}
+                        <form method="POST" action="/sysadmin/tenants/{{ tenant['id']|escape }}/sso-onboard">
+                            <button type="submit"
+                                class="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition-colors font-medium text-sm shadow-sm">
+                                <i class="fas fa-bolt"></i>{{ t('sysadmin.sso_users.provision_org') }}
+                            </button>
+                        </form>
+                        {% endif %}
+                    </div>
+
+                    {% if not ssoZitadelLinked %}
+                    <div class="px-5 sm:px-6 py-4 bg-amber-50/70 border-b border-amber-100 text-xs text-amber-800 flex items-start gap-2">
+                        <i class="fas fa-triangle-exclamation mt-0.5"></i>
+                        <p>{{ t('sysadmin.sso_users.not_linked_hint') }}</p>
+                    </div>
+                    {% endif %}
+
+                    {% if ssoWarnings|length > 0 %}
+                    <div class="px-5 sm:px-6 py-3 bg-amber-50/70 border-b border-amber-100 space-y-1">
+                        {% for warning in ssoWarnings %}
+                        <div class="text-xs text-amber-800 flex items-start gap-2">
+                            <i class="fas fa-triangle-exclamation mt-0.5"></i>
+                            <span>{{ warning|escape }}</span>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% endif %}
+
+                    {% if ssoUsers|length > 0 %}
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left text-sm">
+                            <thead class="bg-slate-50 text-slate-700 font-semibold border-b border-slate-200">
+                                <tr>
+                                    <th class="px-5 sm:px-6 py-3">{{ t('sysadmin.sso_users.user') }}</th>
+                                    <th class="px-5 sm:px-6 py-3">{{ t('sysadmin.sso_users.assignments') }}</th>
+                                    <th class="px-5 sm:px-6 py-3">{{ t('sysadmin.sso_users.invited_at') }}</th>
+                                    <th class="px-5 sm:px-6 py-3 text-right">{{ t('common.actions') }}</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100">
+                                {% for ssoUser in ssoUsers %}
+                                <tr class="hover:bg-slate-50/80 transition-colors">
+                                    <td class="px-5 sm:px-6 py-4">
+                                        <div class="font-medium text-slate-900">{{ ssoUser['display_name']|escape }}</div>
+                                        <div class="text-xs text-slate-500">{{ ssoUser['email']|escape }}</div>
+                                        {% if ssoUser['zitadel_user_id'] is not empty %}
+                                        <div class="text-xs text-slate-400 font-mono mt-0.5" title="{{ t('sysadmin.sso_users.zitadel_user_id') }}">zid:{{ ssoUser['zitadel_user_id']|escape }}</div>
+                                        {% endif %}
+                                    </td>
+                                    <td class="px-5 sm:px-6 py-4">
+                                        <div class="flex flex-wrap gap-1.5">
+                                            {% for assignment in ssoUser['assignments'] %}
+                                            <span class="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium
+                                                {% if assignment['sync_status'] == 'synced' %}border-green-200 bg-green-50 text-green-700
+                                                {% elseif assignment['sync_status'] == 'failed' %}border-red-200 bg-red-50 text-red-700
+                                                {% else %}border-amber-200 bg-amber-50 text-amber-700{% endif %}"
+                                                {% if assignment['last_error'] is not empty %}title="{{ assignment['last_error']|escape }}"{% endif %}>
+                                                <span class="h-1.5 w-1.5 rounded-full
+                                                    {% if assignment['sync_status'] == 'synced' %}bg-green-500
+                                                    {% elseif assignment['sync_status'] == 'failed' %}bg-red-500
+                                                    {% else %}bg-amber-500{% endif %}"></span>
+                                                {{ assignment['system']|escape }}: {{ assignment['role']|escape }}
+                                            </span>
+                                            {% endfor %}
+                                        </div>
+                                    </td>
+                                    <td class="px-5 sm:px-6 py-4 text-slate-500 text-xs whitespace-nowrap">
+                                        {{ (ssoUser['invited_at'] is not empty ? ssoUser['invited_at'] : '—')|escape }}
+                                    </td>
+                                    <td class="px-5 sm:px-6 py-4 text-right whitespace-nowrap">
+                                        <div class="inline-flex items-center gap-1">
+                                            {% if ssoUser['has_failed'] %}
+                                            <form action="/sysadmin/tenants/{{ tenant['id']|escape }}/sso-users/retry" method="POST" class="inline">
+                                                <input type="hidden" name="email" value="{{ ssoUser['email']|escape }}">
+                                                <button type="submit"
+                                                    class="inline-flex items-center gap-1 text-sky-600 hover:text-sky-800 text-sm font-medium px-2 py-1 rounded-lg hover:bg-sky-50 transition">
+                                                    <i class="fas fa-sync-alt"></i>{{ t('sysadmin.sso_users.retry') }}
+                                                </button>
+                                            </form>
+                                            {% endif %}
+                                            <form action="/sysadmin/tenants/{{ tenant['id']|escape }}/sso-users/delete" method="POST"
+                                                class="inline js-confirm-form"
+                                                data-confirm-title="{{ t('sysadmin.sso_users.confirm_delete_title') }}"
+                                                data-confirm-body="{{ t('sysadmin.sso_users.confirm_delete_body') }}">
+                                                <input type="hidden" name="email" value="{{ ssoUser['email']|escape }}">
+                                                <button type="submit"
+                                                    class="inline-flex items-center gap-1 text-red-600 hover:text-red-800 text-sm font-medium px-2 py-1 rounded-lg hover:bg-red-50 transition">
+                                                    <i class="fas fa-trash-alt"></i>{{ t('common.delete') }}
+                                                </button>
+                                            </form>
+                                        </div>
+                                    </td>
+                                </tr>
+                                {% for assignment in ssoUser['assignments'] %}
+                                {% if assignment['sync_status'] == 'failed' and assignment['last_error'] is not empty %}
+                                <tr class="bg-red-50/70">
+                                    <td colspan="4" class="px-5 sm:px-6 py-3">
+                                        <details>
+                                            <summary class="cursor-pointer text-xs font-medium text-red-700 hover:text-red-800">
+                                                {{ assignment['system']|escape }} — {{ t('sysadmin.links.details') }}
+                                            </summary>
+                                            <pre class="mt-2 whitespace-pre-wrap font-mono text-xs leading-5 text-red-700 bg-white/70 border border-red-100 rounded-lg p-3">{{ assignment['last_error']|escape }}</pre>
+                                        </details>
+                                    </td>
+                                </tr>
+                                {% endif %}
+                                {% endfor %}
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% endif %}
+                    {% if ssoUsers|length == 0 and ssoZitadelLinked %}
+                    <div class="p-10 text-center">
+                        <div class="w-14 h-14 rounded-full bg-slate-100 flex items-center justify-center mx-auto mb-4">
+                            <i class="fas fa-user-plus text-slate-400 text-xl"></i>
+                        </div>
+                        <p class="text-sm font-medium text-slate-700">{{ t('sysadmin.sso_users.no_users') }}</p>
+                        <p class="text-xs text-slate-500 mt-1">{{ t('sysadmin.sso_users.add_form_hint') }}</p>
+                    </div>
+                    {% endif %}
+
+                    {% if ssoLinkedSatellites|length > 0 %}
+                    <form method="POST" action="/sysadmin/tenants/{{ tenant['id']|escape }}/sso-users/store"
+                        class="px-5 sm:px-6 py-5 border-t border-slate-100 bg-slate-50/60">
+                        <div class="mb-4 flex items-start gap-2 text-xs text-slate-500">
+                            <i class="fas fa-circle-info mt-0.5 text-slate-400"></i>
+                            <p>{{ t('sysadmin.sso_users.add_form_hint') }}</p>
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                            <div>
+                                <label for="sso-email" class="block text-xs font-medium text-slate-700 mb-1.5 notosan">
+                                    {{ t('sysadmin.sso_users.email') }} <span class="text-red-500" aria-hidden="true">*</span>
+                                </label>
+                                <input type="email" name="email" id="sso-email" required maxlength="255"
+                                    class="w-full h-10 px-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-sm bg-white"
+                                    placeholder="{{ t('sysadmin.sso_users.email_placeholder') }}">
+                            </div>
+                            <div>
+                                <label for="sso-display-name" class="block text-xs font-medium text-slate-700 mb-1.5 notosan">{{ t('sysadmin.sso_users.display_name') }}</label>
+                                <input type="text" name="display_name" id="sso-display-name" maxlength="255"
+                                    class="w-full h-10 px-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-sm bg-white"
+                                    placeholder="{{ t('sysadmin.sso_users.display_name_placeholder') }}">
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-4 items-end">
+                            {% for system in ssoLinkedSatellites %}
+                            <div>
+                                <label for="sso-role-{{ system|escape }}" class="block text-xs font-medium text-slate-700 mb-1.5 notosan">
+                                    <span class="font-mono">{{ system|escape }}</span> — {{ t('sysadmin.sso_users.role') }}
+                                </label>
+                                <select name="roles[{{ system|escape }}]" id="sso-role-{{ system|escape }}"
+                                    class="w-full h-10 px-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-sm bg-white">
+                                    <option value="">{{ t('sysadmin.sso_users.no_assignment') }}</option>
+                                    {% for role in ssoRoles %}
+                                    <option value="{{ role|escape }}">{{ role|escape }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            {% endfor %}
+                            <div>
+                                <button type="submit"
+                                    class="w-full h-10 inline-flex items-center justify-center gap-2 px-4 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition-colors font-medium text-sm shadow-sm">
+                                    <i class="fas fa-user-plus"></i>{{ t('sysadmin.sso_users.add') }}
+                                </button>
+                            </div>
+                        </div>
+                    </form>
+                    {% endif %}
+                    {% if ssoLinkedSatellites|length == 0 and ssoZitadelLinked %}
+                    <div class="px-5 sm:px-6 py-4 border-t border-slate-100 bg-slate-50/60 text-sm text-slate-500 flex items-center gap-2">
+                        <i class="fas fa-circle-info text-slate-400"></i>
+                        {{ t('sysadmin.sso_users.no_satellites_hint') }}
+                    </div>
+                    {% endif %}
+                </div>
                 {% endif %}
             </div>
         </div>

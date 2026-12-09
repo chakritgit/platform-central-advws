@@ -71,8 +71,11 @@ jobs:
           context: .
           push: false
           load: true
+          pull: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          build-args: |
+            SECURITY_UPDATE_CACHE_BUST=${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           tags: |
             ${{ secrets.REGISTRY_URL }}/platform-central-advws:latest
             ${{ secrets.REGISTRY_URL }}/platform-central-advws:${{ env.IMAGE_TAG }}

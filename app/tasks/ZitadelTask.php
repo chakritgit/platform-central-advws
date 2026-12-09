@@ -30,6 +30,15 @@ class ZitadelTask extends Task
 {
     private const LOCAL_HOSTS = ['localhost', '127.0.0.1', 'host.docker.internal'];
 
+    /**
+     * Per-process memoization for resolveIdpOwnership(): a login policy can
+     * link the same IDP in several scopes, and ownership does not change
+     * within one command run. Avoids N+1 template/v2 probes per link.
+     *
+     * @var array<string, array{scope:string,ownerOrgId:string,label:string,warnings:string[]}>
+     */
+    private array $idpOwnershipCache = [];
+
     public function initialize(): void
     {
         // CLI boundary for typed Zitadel API failures: render the transported
@@ -50,7 +59,8 @@ class ZitadelTask extends Task
         echo "  probe                                        connectivity + PAT scope check\n";
         echo "  ensureOrg <name>                             find-or-create org\n";
         echo "  grantProject <project> <orgId> <roles,csv>   grant project to org\n";
-        echo "  ensureProject <name>                          find-or-create project\n";
+        echo "  ensureProject <name>                          find-or-create resource/internal project\n";
+        echo "  ensureSatelliteProject <name>                 find-or-create satellite project (enforcement flags ON)\n";
         echo "  ensureNotificationApp <project> <name> <redirectUri> <postLogoutUri>\n";
         echo "                                                find-or-create public PKCE notification app\n";
         echo "  ensureUser <email> <homeOrgId>               find-or-create human user\n";
@@ -61,6 +71,11 @@ class ZitadelTask extends Task
         echo "  loginPolicyLink <idpId> [--org=<orgId>]      link IDP into a login policy\n";
         echo "  loginPolicyUnlink <idpId> [--org=<orgId>]    remove IDP link from a login policy\n";
         echo "  linkTenantOrg <tenantId> <orgId> [orgName]   central zitadel link + replication\n";
+        echo "  onboardTenant <tenantId>                     Stage 3: org + link + project grants\n";
+        echo "  addSsoUser <tenantId> <email> --role=sys:role [--name=…]  provision SSO user\n";
+        echo "  removeSsoUser <tenantId> <email> [--system=…]  revoke grants + converge removal\n";
+        echo "  ssoUsers <tenantId>                          list mirrored SSO assignments\n";
+        echo "  retrySsoUser <rowId>                         re-run convergence for one mirror row\n";
         echo "  provisionFixture <file.json>                 composite Stage 2 fixture setup\n";
         echo "  verifyFixture <file.json>                    automated matrix checks (PASS/FAIL)\n";
         echo "Flags: --dry-run  --yes  --password=…  --name=…\n";
@@ -145,6 +160,26 @@ class ZitadelTask extends Task
         echo 'RESULT project_id=' . $result['id'] . ' created=' . $this->bool($result['created']) . "\n";
     }
 
+    /**
+     * Find-or-create a customer-facing satellite project with the doc 02 §2.1
+     * enforcement flags (role assertion, authorized-users-only, granted-orgs-
+     * only). Use this — never ensureProject — for satellite projects.
+     */
+    public function ensureSatelliteProjectAction(): void
+    {
+        [$name] = $this->requireArgs(['project-name']);
+        $service = $this->makeService(true);
+        $this->applyOwnerOrgContext($service);
+
+        $result = $service->ensureSatelliteProject($name);
+        $this->printDryRunLog($service);
+
+        echo 'RESULT project_id=' . $result['id'] . ' created=' . $this->bool($result['created']) . "\n";
+        if ($result['created'] && !isset($this->flags()['dry-run'])) {
+            echo "NOTE verify in Console that role assertion, authorized-users-only, and granted-orgs-only checks are ON.\n";
+        }
+    }
+
     public function ensureNotificationAppAction(): void
     {
         [$projectRef, $name, $redirectUri, $postLogoutUri] = $this->requireArgs([
@@ -218,6 +253,93 @@ class ZitadelTask extends Task
 
         $this->printDryRunLog($service);
         echo 'RESULT app_id=' . $appId . ' client_id=' . $clientId . ' created=false updated=' . $this->bool($updated) . "\n";
+    }
+
+    /**
+     * Provision a new satellite's ZITADEL-side production objects end-to-end:
+     * project (with the doc 02 §2.1 enforcement flags), the coarse role set,
+     * and a server-side web SSO app whose non-URI OIDC settings are mirrored
+     * from the validated template satellite's live app.
+     *
+     * Usage: php app/console.php zitadel provisionSatellite <system> <domain> [--template=hr] [--dry-run|--yes]
+     * Example: php app/console.php zitadel provisionSatellite crm crm.advws.com --dry-run
+     */
+    public function provisionSatelliteAction(): void
+    {
+        [$system, $domain] = $this->requireArgs(['system', 'satellite-domain']);
+        if (!preg_match('/^[a-z0-9-]+$/', $system)) {
+            $this->fail("system must be a lowercase slug; got '{$system}'");
+        }
+        if (!preg_match('/^[a-z0-9.-]+\.[a-z]{2,}$/', $domain)) {
+            $this->fail("domain must be a bare host like crm.advws.com; got '{$domain}'");
+        }
+
+        $flags = $this->flags();
+        $templateSystem = isset($flags['template']) && is_string($flags['template']) ? $flags['template'] : 'hr';
+
+        $service = $this->makeService(true);
+        $this->applyOwnerOrgContext($service);
+
+        // 1. project with the satellite enforcement flags
+        $project = $service->ensureSatelliteProject($system);
+        $projectId = (string) $project['id'];
+        echo "project '{$system}' id: {$projectId} created=" . $this->bool((bool) $project['created']) . "\n";
+
+        // 2. coarse role set (doc 02 §2.2)
+        $roles = $service->ensureProjectRoles($projectId, ['super-admin', 'admin', 'member']);
+        foreach ($roles as $roleKey => $info) {
+            echo "  role {$roleKey} created=" . $this->bool((bool) $info['created']) . "\n";
+        }
+
+        // 3. template OIDC config from the validated template satellite's app
+        $templateConfig = null;
+        $templateProject = $service->findProjectByName($templateSystem);
+        if ($templateProject !== null) {
+            $templateProjectId = ZitadelManagementService::projectId($templateProject);
+            foreach ($service->listApps($templateProjectId) as $tplApp) {
+                if (!$service->isOidcApp($tplApp)) {
+                    continue;
+                }
+                $cfg = $tplApp['oidcConfig'] ?? $tplApp['oidc_config'] ?? [];
+                if (is_array($cfg) && $cfg !== []) {
+                    $templateConfig = $cfg;
+                    echo "template config: app '" . ($tplApp['name'] ?? '?') . "' in project '{$templateSystem}'\n";
+                    break;
+                }
+            }
+        }
+        if ($templateConfig === null) {
+            echo "WARN no readable OIDC app in template project '{$templateSystem}' — falling back to built-in web SSO defaults\n";
+        }
+
+        // 4. find-or-create the satellite web app — the client secret prints
+        //    exactly once, at creation.
+        $redirectUris = ["https://{$domain}/sso/callback"];
+        $postLogoutRedirectUris = ["https://{$domain}/"];
+        $app = $service->findAppByName($projectId, $domain);
+
+        if ($app !== null) {
+            $appId = (string) ($app['id'] ?? $app['appId'] ?? $app['app_id'] ?? '');
+            $config = $app['oidcConfig'] ?? $app['oidc_config'] ?? [];
+            $clientId = (string) ($config['clientId'] ?? $config['client_id'] ?? '');
+            echo "app '{$domain}' id: {$appId} client_id={$clientId} created=false\n";
+            echo "NOTE app already exists — no secret reprint; rotate in Console if lost. Verify its config matches the template manually.\n";
+        } else {
+            $created = $service->createWebSsoApp($projectId, $domain, $redirectUris, $postLogoutRedirectUris, [], $templateConfig);
+            $appId = (string) ($created['appId'] ?? $created['app_id'] ?? '');
+            $clientId = (string) ($created['clientId'] ?? $created['client_id'] ?? '');
+            $clientSecret = (string) ($created['clientSecret'] ?? $created['client_secret'] ?? '');
+            echo "app '{$domain}' id: {$appId} created=true\n";
+            if ($clientSecret !== '') {
+                echo "CLIENT_ID={$clientId}\n";
+                echo "CLIENT_SECRET={$clientSecret}\n";
+                echo "NOTE the client secret prints exactly once — store it in the satellite's secret manager now.\n";
+            }
+        }
+
+        $this->printDryRunLog($service);
+        echo 'RESULT project_id=' . $projectId . "\n";
+        echo 'RESULT satellite=' . $system . ' domain=' . $domain . "\n";
     }
 
     // =====================================================================
@@ -619,6 +741,19 @@ class ZitadelTask extends Task
      */
     private function resolveIdpOwnership(ZitadelManagementService $service, string $idpId): array
     {
+        if (!isset($this->idpOwnershipCache[$idpId])) {
+            $this->idpOwnershipCache[$idpId] = $this->probeIdpOwnership($service, $idpId);
+        }
+        return $this->idpOwnershipCache[$idpId];
+    }
+
+    /**
+     * Uncached ownership probe backing resolveIdpOwnership().
+     *
+     * @return array{scope:string,ownerOrgId:string,label:string,warnings:string[]}
+     */
+    private function probeIdpOwnership(ZitadelManagementService $service, string $idpId): array
+    {
         $warnings = [];
         $instanceTemplate = null;
         try {
@@ -736,6 +871,185 @@ class ZitadelTask extends Task
         echo 'RESULT link_synced=' . $this->bool($errors === []) . "\n";
         if ($errors !== []) {
             exit(1);
+        }
+    }
+
+    // =====================================================================
+    // Stage 3 — tenant onboarding + SSO user provisioning (plan 06)
+    // =====================================================================
+
+    /**
+     * Usage: php app/console.php zitadel onboardTenant <tenantId> [--dry-run] [--yes]
+     */
+    public function onboardTenantAction(): void
+    {
+        [$tenantId] = $this->requireArgs(['central-tenant-id']);
+        $this->guardProvisioningWrites();
+
+        $dryRun = isset($this->flags()['dry-run']);
+        $provisioning = $this->di->get('zitadelProvisioningService');
+        $result = $provisioning->onboardTenant((int) $tenantId, $dryRun);
+        $this->printProvisioningResult($result);
+        $this->printDryRunLog($provisioning->zitadel($dryRun));
+
+        echo 'RESULT onboard_ok=' . $this->bool($result['ok']) . "\n";
+        echo 'RESULT org_id=' . ($result['orgId'] ?? '') . "\n";
+        if (!$result['ok']) {
+            exit(1);
+        }
+    }
+
+    /**
+     * Usage: php app/console.php zitadel addSsoUser <tenantId> <email> --name="Display Name" --role=hr:admin [--role=crm:member] [--dry-run] [--yes]
+     */
+    public function addSsoUserAction(): void
+    {
+        [$tenantId, $email] = $this->requireArgs(['central-tenant-id', 'email']);
+        $this->guardProvisioningWrites();
+
+        $flags = $this->flags();
+        $assignments = $this->parseRoleAssignments();
+        $name = (string) ($flags['name'] ?? '');
+        $dryRun = isset($flags['dry-run']);
+
+        $provisioning = $this->di->get('zitadelProvisioningService');
+        $result = $provisioning->addSsoUser((int) $tenantId, $email, $name, $assignments, $dryRun);
+        $this->printProvisioningResult($result);
+        $this->printDryRunLog($provisioning->zitadel($dryRun));
+
+        echo 'RESULT provision_ok=' . $this->bool($result['ok']) . "\n";
+        echo 'RESULT zitadel_user_id=' . ($result['zitadelUserId'] ?? '') . "\n";
+        if (!$result['ok']) {
+            exit(1);
+        }
+    }
+
+    /**
+     * Usage: php app/console.php zitadel removeSsoUser <tenantId> <email> [--system=hr] [--dry-run] [--yes]
+     */
+    public function removeSsoUserAction(): void
+    {
+        [$tenantId, $email] = $this->requireArgs(['central-tenant-id', 'email']);
+        $this->guardProvisioningWrites();
+
+        $flags = $this->flags();
+        $system = isset($flags['system']) ? (string) $flags['system'] : null;
+        $dryRun = isset($flags['dry-run']);
+
+        $provisioning = $this->di->get('zitadelProvisioningService');
+        $result = $provisioning->removeSsoUser((int) $tenantId, $email, $system, $dryRun);
+        $this->printProvisioningResult($result);
+        $this->printDryRunLog($provisioning->zitadel($dryRun));
+
+        echo 'RESULT remove_ok=' . $this->bool($result['ok']) . "\n";
+        if (!$result['ok']) {
+            exit(1);
+        }
+    }
+
+    /**
+     * Usage: php app/console.php zitadel ssoUsers <tenantId>
+     */
+    public function ssoUsersAction(): void
+    {
+        [$tenantId] = $this->requireArgs(['central-tenant-id']);
+
+        $provisioning = $this->di->get('zitadelProvisioningService');
+        $rows = $provisioning->listSsoUsers((int) $tenantId);
+        if ($rows === []) {
+            echo "no SSO users mirrored for tenant {$tenantId}\n";
+        }
+        foreach ($rows as $row) {
+            echo "{$row['email']} [{$row['system']}] role={$row['role']} sync={$row['sync_status']}"
+                . " zitadel_user=" . ($row['zitadel_user_id'] ?? '-')
+                . " invited=" . ($row['invited_at'] ?? '-')
+                . ($row['last_error'] ? " error='{$row['last_error']}'" : '')
+                . "\n";
+        }
+        foreach ($provisioning->superAdminWarnings((int) $tenantId) as $warning) {
+            echo "WARN {$warning}\n";
+        }
+        echo 'RESULT rows=' . count($rows) . "\n";
+    }
+
+    /**
+     * Retry convergence for one mirror row (the CLI equivalent of the UI
+     * retry button). Usage: zitadel retrySsoUser <rowId> [--yes]
+     */
+    public function retrySsoUserAction(): void
+    {
+        [$rowId] = $this->requireArgs(['mirror-row-id']);
+        $this->guardProvisioningWrites();
+
+        $provisioning = $this->di->get('zitadelProvisioningService');
+        $result = $provisioning->retrySyncRow((int) $rowId);
+        $this->printProvisioningResult($result);
+
+        echo 'RESULT retry_ok=' . $this->bool($result['ok']) . "\n";
+        if (!$result['ok']) {
+            exit(1);
+        }
+    }
+
+    /**
+     * Combined write gate for provisioning commands: central DB writes AND
+     * zitadel API writes. Non-local targets need --yes; --dry-run bypasses
+     * both by construction.
+     */
+    private function guardProvisioningWrites(): void
+    {
+        $flags = $this->flags();
+        if (isset($flags['yes']) || isset($flags['dry-run'])) {
+            return;
+        }
+
+        $dbHost = (string) ($this->di->get('config')->database->host ?? '');
+        if (!in_array($dbHost, self::LOCAL_HOSTS, true)) {
+            $this->fail("refusing to WRITE against non-local database '{$dbHost}' without --yes (or use --dry-run)");
+        }
+
+        $this->loadEnvFallback();
+        $host = parse_url((string) (getenv('ZITADEL_BASE_URL') ?: getenv('ZITADEL_DOMAIN') ?: ''), PHP_URL_HOST) ?: '';
+        if ($host !== '' && !in_array($host, self::LOCAL_HOSTS, true)) {
+            $this->fail("refusing to WRITE against non-local zitadel instance '{$host}' without --yes (or use --dry-run)");
+        }
+    }
+
+    /**
+     * Parse repeatable --role=<system>:<role> flags into an assignment map.
+     *
+     * @return array<string,string>
+     */
+    private function parseRoleAssignments(): array
+    {
+        $assignments = [];
+        foreach ($this->dispatcher->getParams() as $param) {
+            if (!is_string($param) || !str_starts_with($param, '--role=')) {
+                continue;
+            }
+            $spec = substr($param, 7);
+            if (!str_contains($spec, ':')) {
+                $this->fail("invalid --role='{$spec}' — expected <system>:<role>, e.g. --role=hr:admin");
+            }
+            [$system, $role] = explode(':', $spec, 2);
+            $assignments[trim($system)] = trim($role);
+        }
+        if ($assignments === []) {
+            $this->fail('no --role=<system>:<role> assignment given');
+        }
+        return $assignments;
+    }
+
+    private function printProvisioningResult(array $result): void
+    {
+        foreach ($result['steps'] ?? [] as $step) {
+            echo "  {$step}\n";
+        }
+        foreach ($result['warnings'] ?? [] as $warning) {
+            echo "WARN {$warning}\n";
+        }
+        foreach ($result['errors'] ?? [] as $error) {
+            echo "ERROR {$error}\n";
         }
     }
 
@@ -1213,6 +1527,20 @@ class ZitadelTask extends Task
             $lines[] = "VALUES (UUID(), " . $this->sqlStr($userDef['name']) . ", " . $this->sqlStr($email) . ", '{$garbageHash}', '{$legacyRole}', 0, 'local', NOW())";
             $lines[] = "ON DUPLICATE KEY UPDATE name = VALUES(name);";
 
+            // Convergent fixture semantics: HR membership state must mirror the
+            // fixture exactly. Rows for this user pointing at tenants NOT in the
+            // expected list are stale (e.g. the nomember persona previously had
+            // one) and must be removed, or re-runs silently drift.
+            $lines[] = "DELETE tum FROM tenant_user_map tum";
+            $lines[] = "JOIN admin_users au ON au.id = tum.admin_user_id";
+            $deleteWhere = "WHERE au.email = " . $this->sqlStr($email);
+            if ($memberships !== []) {
+                $lines[] = "JOIN tenants t ON t.id = tum.tenant_id";
+                $quotedSlugs = implode(', ', array_map(fn($slug) => $this->sqlStr((string) $slug), $memberships));
+                $deleteWhere .= " AND t.slug NOT IN ({$quotedSlugs})";
+            }
+            $lines[] = $deleteWhere . ";";
+
             foreach ($memberships as $slug) {
                 $tenantRole = 'tenant_member';
                 if ((string) $slug === (string) $fixture['tenant']['slug']) {
@@ -1234,7 +1562,11 @@ class ZitadelTask extends Task
             $lines[] = '';
         }
 
-        $outFile = $this->fixtureOutputPath($fixture, 'hr-seed');
+        // In dry-run the artifact is suffixed so it can never be mistaken for
+        // the reviewed production seed file — the SQL is still emitted because
+        // reviewing it is a normal part of dry-run inspection.
+        $kind = isset($this->flags()['dry-run']) ? 'hr-seed-dry-run' : 'hr-seed';
+        $outFile = $this->fixtureOutputPath($fixture, $kind);
         file_put_contents($outFile, implode("\n", $lines));
         return $outFile;
     }
@@ -1257,7 +1589,12 @@ class ZitadelTask extends Task
             $email = $userDef['email'];
             $memberships = $userDef['hrMembership'] ?? [];
             $expect = $memberships === [] ? 'NO tenant_user_map rows' : 'tenant_user_map rows for: ' . implode(', ', $memberships);
+            $expectedCount = count($memberships);
             $lines[] = "-- {$email}: expect admin_users row present, {$expect}";
+            $lines[] = "-- cardinality check: membership_count must be exactly {$expectedCount} (catches stale rows the row listing alone can miss)";
+            $lines[] = "SELECT COUNT(*) AS membership_count, {$expectedCount} AS expected_count";
+            $lines[] = "FROM tenant_user_map tum JOIN admin_users au ON au.id = tum.admin_user_id";
+            $lines[] = "WHERE au.email = " . $this->sqlStr($email) . ";";
             $lines[] = "SELECT au.id, au.email, au.auth_provider, au.sso_subject, tum.tenant_id, t.slug AS tenant_slug, tum.role";
             $lines[] = "FROM admin_users au";
             $lines[] = "LEFT JOIN tenant_user_map tum ON tum.admin_user_id = au.id";
@@ -1266,7 +1603,8 @@ class ZitadelTask extends Task
             $lines[] = '';
         }
 
-        $outFile = $this->fixtureOutputPath($fixture, 'hr-verify');
+        $kind = isset($this->flags()['dry-run']) ? 'hr-verify-dry-run' : 'hr-verify';
+        $outFile = $this->fixtureOutputPath($fixture, $kind);
         file_put_contents($outFile, implode("\n", $lines));
         return $outFile;
     }
@@ -1452,6 +1790,8 @@ class ZitadelTask extends Task
     /**
      * Boolean option override: --<name> forces true, --no-<name> forces false,
      * neither preserves the current value. Passing both is an operator error.
+     * Explicit values are parsed strictly: true/1/yes/on enable, false/0/no/off
+     * disable — anything else is a usage error rather than a silent truthy.
      */
     private function boolOverride(array $flags, string $name, bool $current): bool
     {
@@ -1461,12 +1801,31 @@ class ZitadelTask extends Task
             $this->fail("conflicting flags --{$name} and --no-{$name}");
         }
         if ($on) {
-            return true;
+            return $this->strictBoolFlag($flags[$name], "--{$name}");
         }
         if ($off) {
-            return false;
+            return !$this->strictBoolFlag($flags['no-' . $name], "--no-{$name}");
         }
         return $current;
+    }
+
+    /**
+     * Strict boolean flag value: bare presence (true) means enable; string
+     * values must be a recognized boolean token.
+     */
+    private function strictBoolFlag($value, string $flagName): bool
+    {
+        if ($value === true) {
+            return true;
+        }
+        $normalized = strtolower(trim((string) $value));
+        if (in_array($normalized, ['true', '1', 'yes', 'on'], true)) {
+            return true;
+        }
+        if (in_array($normalized, ['false', '0', 'no', 'off'], true)) {
+            return false;
+        }
+        $this->fail("{$flagName} expects a boolean value (true/false); got '{$value}'");
     }
 
     private function bool(bool $value): string

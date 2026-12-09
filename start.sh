@@ -11,10 +11,17 @@ ENV_MODE=${ENV_MODE:-"production"}
 # Set the timezone to Asia/Bangkok (overrides any inherited value at runtime)
 TZ=${TZ:-"Asia/Bangkok"}
 export TZ
-ln -snf "/usr/share/zoneinfo/${TZ}" /etc/localtime && echo "${TZ}" > /etc/timezone
+if [[ -w /etc ]]; then
+    ln -snf "/usr/share/zoneinfo/${TZ}" /etc/localtime && echo "${TZ}" > /etc/timezone
+fi
 
-# 1-3. Only enable SSH if ENV_MODE is exactly "production"
+# 1-3. Only enable SSH if ENV_MODE is exactly "development"
 if [[ "$ENV_MODE" == "development" ]]; then
+    if [[ ! -w /etc/ssh ]]; then
+        echo "ENV_MODE=development requires a writable root filesystem for password-based SSH." >&2
+        exit 1
+    fi
+
     echo "ENV_MODE is development: Enabling SSH..."
     
     # Generate unique SSH host keys for this container (not baked into the image)
@@ -32,9 +39,6 @@ if [[ "$ENV_MODE" == "development" ]]; then
 else
     echo "ENV_MODE is production: Skipping SSH / Clone Git..."
 fi
-
-mkdir -p cache
-chown www-data:www-data cache
 
 # 5. Start PHP-FPM in the foreground (keeps the container running)
 exec php-fpm

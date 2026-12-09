@@ -42,7 +42,7 @@ spec:
             - name: APP_DEBUG
               value: "true"
             - name: ENV_MODE
-              value: development
+              value: production
             - name: APP_BASE_URL
               value: https://platform-manager.advws.com
             - name: VITE_API_BASE
@@ -55,13 +55,6 @@ spec:
               valueFrom:
                 secretKeyRef:
                   key: JWT_SECRET
-                  name: platform-manager-env-secret
-            - name: SSH_PORT
-              value: "2222"
-            - name: SSH_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  key: SSH_PASSWORD
                   name: platform-manager-env-secret
             - name: DB_ADAPTER
               value: Mysql
@@ -133,10 +126,17 @@ spec:
           ports:
             - containerPort: 9000
               protocol: TCP
-            - containerPort: 2222
-              protocol: TCP
             - containerPort: 5173
               protocol: TCP
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 33
+            runAsGroup: 33
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
           resources: {}
           terminationMessagePath: /dev/termination-log
           terminationMessagePolicy: File
@@ -145,6 +145,10 @@ spec:
               name: shared-assets
             - mountPath: /app/public/files
               name: uploads-volume
+            - mountPath: /tmp
+              name: runtime-tmp
+            - mountPath: /app/cache
+              name: app-cache
         - env:
             - name: VITE_ALLOWED_HOSTS
               value: dev.platform-manager.advws.com,staging.platform-manager.advws.com,platform-manager.advws.com,192.168.33.31
@@ -154,6 +158,17 @@ spec:
           ports:
             - containerPort: 80
               protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - CHOWN
+                - SETUID
+                - SETGID
+                - NET_BIND_SERVICE
+            readOnlyRootFilesystem: true
           resources: {}
           terminationMessagePath: /dev/termination-log
           terminationMessagePolicy: File
@@ -168,29 +183,50 @@ spec:
             - mountPath: /usr/local/etc/php/conf.d/custom-session.ini
               name: php-session-volume
               subPath: custom-session.ini
+            - mountPath: /tmp
+              name: runtime-tmp
+            - mountPath: /var/cache/nginx
+              name: nginx-cache
+            - mountPath: /run
+              name: nginx-run
       dnsPolicy: ClusterFirst
+      automountServiceAccountToken: false
       imagePullSecrets:
         - name: dockersecret
       initContainers:
         - command:
             - sh
             - -c
-            - cp -R /app/public/* /shared-assets/
+            - cp -R /app/public/* /shared-assets/ && chmod 1777 /tmp && chown www-data:www-data /app/cache
           env:
             - name: VITE_ALLOWED_HOSTS
               value: dev.platform-manager.advws.com,staging.platform-manager.advws.com,platform-manager.advws.com,192.168.33.31
           image: cr.advws.com/platform-central-advws:db6f6773
           imagePullPolicy: IfNotPresent
           name: copy-static-assets
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - CHOWN
+            readOnlyRootFilesystem: true
           resources: {}
           terminationMessagePath: /dev/termination-log
           terminationMessagePolicy: File
           volumeMounts:
             - mountPath: /shared-assets
               name: shared-assets
+            - mountPath: /tmp
+              name: runtime-tmp
+            - mountPath: /app/cache
+              name: app-cache
       restartPolicy: Always
       schedulerName: default-scheduler
-      securityContext: {}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       terminationGracePeriodSeconds: 30
       volumes:
         - configMap:
@@ -199,6 +235,14 @@ spec:
           name: nginx-config-volume
         - emptyDir: {}
           name: shared-assets
+        - emptyDir: {}
+          name: runtime-tmp
+        - emptyDir: {}
+          name: app-cache
+        - emptyDir: {}
+          name: nginx-cache
+        - emptyDir: {}
+          name: nginx-run
         - name: uploads-volume
           persistentVolumeClaim:
             claimName: platform-manager-pvc

@@ -1,7 +1,7 @@
 # Justified exceptions
 #
 # AVD-DS-0002 (Image user should not be 'root'):
-# The php-fpm master process must run as root to spawn www-data workers,
-# and start.sh performs root-only setup (chown, timezone, optional dev-mode sshd).
-# sshd is only started when ENV_MODE=development; production images run php-fpm only.
+# The image default remains root because start.sh performs root-only setup
+# (timezone and optional dev-mode sshd). The hardened Kubernetes deployment
+# overrides the production app container to run as www-data (uid/gid 33).
 AVD-DS-0002

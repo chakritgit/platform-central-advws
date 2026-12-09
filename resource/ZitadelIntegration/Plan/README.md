@@ -13,6 +13,8 @@ provider for Platform Central. It is written against the knowledge base in
 | `02-Satellite-Federated-SSO-and-Multi-Tenancy.md` | Design contract for satellite SSO (hr.advws.com first): org-per-tenant model, claim contract, provisioning flow |
 | `03-Tenants-Action-UI-Improvement-Plan.md` | UI/UX implementation plan for the tenant create/edit screen: overview sidebar, provisioning cards, sync-health display, validation feedback |
 | `04-Stage2-Validation-Automation-Plan.md` | Automation plan for second-tenant Stage 2 validation (org/user/grant fixture provisioning + verification) designed so the API client becomes the Stage 3 core service |
+| `05-Automation-Hardening-Fixes-Plan.md` | Fix plan for the 12 code-review findings in the Stage 2 automation (TLS hardening, satellite project defaults, fixture SQL correctness, pagination, dry-run evidence quality) — prerequisite hardening before Stage 3 production provisioning use |
+| `06-Stage3-Provisioning-Automation-Plan.md` | Stage 3 implementation plan: tenant onboarding + Add-SSO-user automation, mirror-table convergence, deprovisioning — validated in production 2026-12-09 |
 
 ## Status tracker
 
@@ -23,7 +25,7 @@ provider for Platform Central. It is written against the knowledge base in
 | 2 — Data prep & user migration | **closed as unnecessary 2026-12-05** — verified zero legacy `auth_provider='sso'` rows in live DB (Keycloak never deployed); user base is 2 staff rows that self-link/JIT; email-link proof deferred to hr.advws.com where real users exist |
 | 3 — Provisioning automation (Management API) | partially delivered — `../provision/provision.sh` automates initial setup; runtime provisioning service still pending (see doc 02 §4) — becomes critical-path for satellite rollout |
 | 4 — Cutover & validation | **substantially verified 2026-12-05** — JIT provisioning, role mapping, grantless-user rejection, verified-claims role source all confirmed in production (see validation matrix in doc 01); logout round-trip and member-role login unverified but descoped — platform-manager is internal staff-only |
-| Satellites — federated SSO & multi-tenancy | Stage 1 implemented in hr.advws.com and first production SSO login validated 2026-12-06; Stage 2 single-tenant production path validated 2026-12-06 (central `tenant_zitadel_orgs` replication + HR org-aware tenant resolution, `ZITADEL_ORG_TENANCY_ENABLED=true` live; corrected-org rebuild verified); remaining: second tenant org for picker/deep-link/cross-tenant isolation validation, logout regression, password-login cutover decision; Stage 3 provisioning automation still pending |
+| Satellites — federated SSO & multi-tenancy | Stage 1 implemented in hr.advws.com and first production SSO login validated 2026-12-06; **Stage 2 validated 2026-12-08** — multi-tenant picker/deep-link/cross-tenant isolation matrix passed (doc 02 §6.1), `verifyFixture` 58/58, IDP lazy linking live; **Stage 3 validated 2026-12-09** — tenants-page provisioning automation end-to-end incl. deprovisioning (doc 02 §6.2, plan 06 validation record); remaining: portal launchpad, password-login cutover decision; **Stage 4 hardening (scoped machine credential, back-channel logout, second satellite) is now the critical path** |
 | Tenant create/edit UI modernization | implemented 2026-12-08 — tenant create/edit UI modernized per doc 03; backend routes, POST fields, and sync/provisioning behavior unchanged |
 
 ## Architectural framing (confirmed 2026-12-05)

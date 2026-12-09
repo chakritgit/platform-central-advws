@@ -1,6 +1,6 @@
 # Stage 2 Validation Automation Plan
 
-Status: **draft v2 — reviewed and corrected 2026-12-06, not yet implemented**
+Status: **implemented and validated 2026-12-08** (see doc 02 §6.1 for the validation record; hardening follow-ups in doc 05)
 Created: 2026-12-06
 Related docs: `02-Satellite-Federated-SSO-and-Multi-Tenancy.md` (§4 provisioning contract),
 `../KnowledgeBase/06-Service-Accounts-and-APIs.md` (API recipes), `../provision/` (existing bash machinery)

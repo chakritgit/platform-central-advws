@@ -30,32 +30,47 @@ class CurlService {
     const REQUEST_PATCH = 'PATCH';
 
     /** Function to execute curl request
+     *
+     * GET/HEAD parameters are encoded into the URL query string — a request
+     * body on these methods is invalid HTTP. DELETE never sends a body for
+     * empty params (prevents the stray `[]` JSON body); POST/PUT/PATCH always
+     * carry the encoded body.
+     *
      * @param  string $url
-     * @param  string $REQUEST_METHOD
-     * @param  array $HEADER - Array in the format array('Content-type: text/plain', 'Content-length: 100')
-     * @param  array  $PARAMS - Array of key -> values parameters
+     * @param  string $method
+     * @param  array  $headers - Array of key => value header pairs
+     * @param  array  $params - Array of key => value parameters
      * @throws Exception
-     * @return string
+     * @return array{http-status:int,response:string}
      */
-    public function execute($URL, $REQUEST_METHOD, $HEADER = array(), $PARAMS = array(),$PARAM_IS_JSON = false) {
+    public function execute(string $url, string $method, array $headers = [], array $params = [], bool $paramIsJson = false): array
+    {
         global $CURL_CONFIG;
 
-        $ch = curl_init($URL);
+        $method = strtoupper($method);
 
-        $headers = [];
-        foreach ($HEADER as $key => $value) {
-            $headers[] = "{$key}: {$value}";
+        if (in_array($method, ['GET', 'HEAD'], true) && $params !== []) {
+            $separator = str_contains($url, '?') ? '&' : '?';
+            $url .= $separator . http_build_query($params);
+            $params = [];
         }
 
-        curl_setopt_array($ch, $this->genOptions($REQUEST_METHOD, $headers));
+        $ch = curl_init($url);
 
-        if ($PARAM_IS_JSON){
-            $PARAMS_JSON = json_encode($PARAMS);
+        $headerLines = [];
+        foreach ($headers as $key => $value) {
+            $headerLines[] = "{$key}: {$value}";
+        }
+
+        curl_setopt_array($ch, $this->genOptions($method, $headerLines));
+
+        if ($paramIsJson){
+            $paramsJson = json_encode($params);
         }else{
-            $PARAMS_JSON = http_build_query($PARAMS);
+            $paramsJson = http_build_query($params);
         }
-        if (!in_array(strtoupper((string) $REQUEST_METHOD), ['GET', 'HEAD', 'DELETE'], true) || $PARAMS !== []) {
-            curl_setopt($ch, CURLOPT_POSTFIELDS, $PARAMS_JSON);
+        if (!in_array($method, ['GET', 'HEAD', 'DELETE'], true) || $params !== []) {
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $paramsJson);
         }
 
         $verbose = null;
@@ -70,8 +85,6 @@ class CurlService {
             curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, FALSE);
             curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, FALSE);
         }
-        //Execute Curl and Get Result
-//        ob_start();
         // Make a request or thrown an exception.
         if (($result = curl_exec($ch)) === false) {
             $error = curl_error($ch);
@@ -85,12 +98,11 @@ class CurlService {
             }
             throw new Exception($error, $error_no);
         }
-//        ob_get_clean();
         //Show verbose details
         if ($CURL_CONFIG['CURL_VERBOSE']) {
             $headerSent = curl_getinfo($ch, CURLINFO_HEADER_OUT);
             var_dump("Header Sent:" . $headerSent);
-            var_dump("Params:" . $PARAMS_JSON);
+            var_dump("Params:" . $paramsJson);
             rewind($verbose);
             $verboseLog = stream_get_contents($verbose);
             var_dump("Verbose Log:" . $verboseLog);
@@ -102,46 +114,38 @@ class CurlService {
     }
 
     /**
-     * Creates an option for php-curl from the given request method and parameters in an associative array.
-     * @param  string $REQUEST_METHOD
-     * @param  array  $PARAMS
-     * @return array
+     * Creates an option for php-curl from the given request method and headers.
+     * TLS version is intentionally NOT pinned: modern cURL negotiates TLS 1.2+
+     * correctly on its own, and the former TLS 1.0 pin was both insecure and
+     * incompatible with endpoints that have dropped TLS 1.0.
      */
-    private function genOptions($REQUEST_METHOD, $HEADER) {
-        $user_agent = "CURL-LIB/" . CURL_LIB_VERSION . " PHP/" . phpversion();
+    private function genOptions(string $method, array $headerLines): array
+    {
+        $userAgent = "CURL-LIB/" . CURL_LIB_VERSION . " PHP/" . phpversion();
 
         $options = array(
             // Set the HTTP version to 1.1.
             CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
             // Set the request method.
-            CURLOPT_CUSTOMREQUEST => $REQUEST_METHOD,
+            CURLOPT_CUSTOMREQUEST => $method,
             // Make php-curl returns the data as string.
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_HTTPAUTH => CURLAUTH_ANY,
-//            curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);    // you currently have http
             // Set the HTTP Header
-            CURLOPT_HTTPHEADER => $HEADER,
+            CURLOPT_HTTPHEADER => $headerLines,
             // Include the header in the output. (True/False)
             CURLOPT_HEADER => true,
             // Track the header request string and set the referer on redirect.
             CURLINFO_HEADER_OUT => true,
             CURLOPT_AUTOREFERER => true,
-            // Make HTTP error code above 400 an error.
-            // CURLOPT_FAILONERROR => true,
             // Time before the request is aborted.
             CURLOPT_TIMEOUT => CURL_TIMEOUT,
             // Time before the request is aborted when attempting to connect.
             CURLOPT_CONNECTTIMEOUT => CURL_CONNECT_TIMEOUT,
-            //Force SSL Version
-            CURLOPT_SSLVERSION => CURL_SSLVERSION_TLSv1_0,
-                // Authentication.
-//            CURLOPT_USERPWD => $userpwd,
-                // CA bundle.
-//            CURLOPT_CAINFO => realpath(__DIR__ . '/../../certificate/ca_certificates.pem')
         );
 
         // Config UserAgent
-        $options += array(CURLOPT_USERAGENT => $user_agent);
+        $options += array(CURLOPT_USERAGENT => $userAgent);
         return $options;
     }
 
