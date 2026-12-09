@@ -619,7 +619,7 @@ class ZitadelProvisioningService extends Injectable
         $remoteTenant = $db->fetchOne(
             "SELECT id FROM tenants WHERE public_id = :pid LIMIT 1",
             DbEnum::FETCH_ASSOC,
-            ['pid' => (string) $tenant['public_id']]
+            ['pid' => $this->satelliteTenantKey($tenant, $system)]
         );
         if (!$remoteTenant) {
             throw new \RuntimeException("tenant not replicated to '{$system}' yet — sync the tenant link first");
@@ -677,7 +677,7 @@ class ZitadelProvisioningService extends Injectable
         $remoteTenant = $db->fetchOne(
             "SELECT id FROM tenants WHERE public_id = :pid LIMIT 1",
             DbEnum::FETCH_ASSOC,
-            ['pid' => (string) $tenant['public_id']]
+            ['pid' => $this->satelliteTenantKey($tenant, $system)]
         );
         if (!$remoteTenant) {
             throw new \RuntimeException("tenant not replicated to '{$system}' yet — sync the tenant link first");
@@ -780,7 +780,7 @@ class ZitadelProvisioningService extends Injectable
             "JOIN admin_users au ON au.id = tum.admin_user_id " .
             "JOIN tenants t ON t.id = tum.tenant_id " .
             "WHERE au.email = :email AND t.public_id = :pid",
-            ['email' => $email, 'pid' => (string) $tenant['public_id']]
+            ['email' => $email, 'pid' => $this->satelliteTenantKey($tenant, $system)]
         );
     }
 
@@ -804,7 +804,7 @@ class ZitadelProvisioningService extends Injectable
             "SET au.is_active = 0 " .
             "WHERE au.email = :email AND t.public_id = :pid " .
             "AND (au.sso_subject IS NOT NULL OR au.password_hash LIKE '!central!%')",
-            ['email' => $email, 'pid' => (string) $tenant['public_id']]
+            ['email' => $email, 'pid' => $this->satelliteTenantKey($tenant, 'crm')]
         );
     }
 
@@ -893,6 +893,25 @@ class ZitadelProvisioningService extends Injectable
             }
         }
         return $systems;
+    }
+
+    /**
+     * The satellite-side identity key for a tenant (plan 07 fix): tenant rows
+     * replicate into satellite databases keyed by the system link's
+     * remote_public_id — which for pre-central tenants is the satellite's own
+     * pre-existing UUID, NOT the central public_id. All satellite push/removal
+     * lookups must key by this value. Falls back to the central public_id when
+     * the link is missing/blank (fresh-provisioned tenants where both match).
+     */
+    private function satelliteTenantKey(array $tenant, string $system): string
+    {
+        $link = $this->db->fetchOne(
+            "SELECT remote_public_id FROM tenant_system_links WHERE tenant_id = :tenant_id AND system = :system AND sync_status != :unlinked LIMIT 1",
+            DbEnum::FETCH_ASSOC,
+            ['tenant_id' => (int) $tenant['id'], 'system' => $system, 'unlinked' => TenantSystemLinks::SYNC_UNLINKED]
+        );
+        $remote = $link ? trim((string) $link['remote_public_id']) : '';
+        return $remote !== '' ? $remote : (string) $tenant['public_id'];
     }
 
     private function zitadelOrgId(int $tenantId): ?string
