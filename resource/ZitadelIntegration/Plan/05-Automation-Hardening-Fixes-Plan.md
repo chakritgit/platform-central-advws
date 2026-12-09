@@ -47,7 +47,7 @@ production for real tenant onboarding rather than disposable test fixtures.
      dedicated `createSatelliteProject(string $name)` with
      `projectRoleAssertion: true`, `projectRoleCheck: true`,
      `hasProjectCheck: true` (the satellite contract values), while keeping the
-     existing generic method for resource projects like `notification-hub`.
+     existing generic method for resource projects like `notification-central`.
   2. Make `ensureProject` accept the same flavor choice, or have the CLI
      surface the distinction explicitly (e.g. `ensureSatelliteProject` action).
   3. Document in the method docblock that generic `createProject` is only for
@@ -62,7 +62,7 @@ production for real tenant onboarding rather than disposable test fixtures.
     enforcement by attempting authentication as an ungranted user (or reading
     the project back and asserting the flags).
 - **Risk:** medium — changing behavior of `ensureProject` could affect the
-  `notification-hub` provisioning path. Mitigation: keep the generic method
+  `notification-central` provisioning path. Mitigation: keep the generic method
   behavior-identical and add a *new* flavor rather than altering the default.
 
 ### F3. Fixture HR seed SQL must remove stale memberships *(review issue 3)*

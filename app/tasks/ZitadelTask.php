@@ -61,6 +61,8 @@ class ZitadelTask extends Task
         echo "  grantProject <project> <orgId> <roles,csv>   grant project to org\n";
         echo "  ensureProject <name>                          find-or-create resource/internal project\n";
         echo "  ensureSatelliteProject <name>                 find-or-create satellite project (enforcement flags ON)\n";
+        echo "  projectInfo <project>                         inspect a project by id or exact name\n";
+        echo "  renameProject <project> <newName>             rename a project, preserving its id/settings\n";
         echo "  ensureNotificationApp <project> <name> <redirectUri> <postLogoutUri>\n";
         echo "                                                find-or-create public PKCE notification app\n";
         echo "  ensureUser <email> <homeOrgId>               find-or-create human user\n";
@@ -178,6 +180,55 @@ class ZitadelTask extends Task
         if ($result['created'] && !isset($this->flags()['dry-run'])) {
             echo "NOTE verify in Console that role assertion, authorized-users-only, and granted-orgs-only checks are ON.\n";
         }
+    }
+
+    public function projectInfoAction(): void
+    {
+        [$projectRef] = $this->requireArgs(['project-id-or-name']);
+        $service = $this->makeService(false);
+        $this->applyOwnerOrgContext($service);
+
+        $project = $this->findProjectByRef($service, $projectRef);
+        if ($project === null) {
+            $this->fail("project '{$projectRef}' not found in the owner org context");
+        }
+
+        echo json_encode($project, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
+        echo 'RESULT project_id=' . ZitadelManagementService::projectId($project) . ' name=' . (string) ($project['name'] ?? '') . "\n";
+    }
+
+    public function renameProjectAction(): void
+    {
+        [$projectRef, $newName] = $this->requireArgs(['project-id-or-name', 'new-name']);
+        $newName = trim($newName);
+        if ($newName === '') {
+            $this->fail('new-name must not be empty');
+        }
+
+        $service = $this->makeService(true);
+        $this->applyOwnerOrgContext($service);
+
+        $project = $this->findProjectByRef($service, $projectRef);
+        if ($project === null) {
+            $this->fail("project '{$projectRef}' not found in the owner org context");
+        }
+        $projectId = ZitadelManagementService::projectId($project);
+        $currentName = (string) ($project['name'] ?? '');
+
+        if ($currentName === $newName) {
+            echo 'RESULT project_id=' . $projectId . " renamed=false reason=already-named new_name=" . json_encode($newName) . "\n";
+            return;
+        }
+
+        $existingTarget = $service->findProjectByName($newName);
+        if ($existingTarget !== null && ZitadelManagementService::projectId($existingTarget) !== $projectId) {
+            $this->fail("cannot rename project {$projectId} to '{$newName}': a different project with that name already exists (id " . ZitadelManagementService::projectId($existingTarget) . ')');
+        }
+
+        $service->renameProject($projectId, $newName, $project);
+        $this->printDryRunLog($service);
+
+        echo 'RESULT project_id=' . $projectId . ' renamed=true old_name=' . json_encode($currentName) . ' new_name=' . json_encode($newName) . "\n";
     }
 
     public function ensureNotificationAppAction(): void

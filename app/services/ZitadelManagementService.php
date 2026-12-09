@@ -266,7 +266,7 @@ class ZitadelManagementService
     }
 
     /**
-     * Create a resource/internal project (e.g. notification-hub). WARNING:
+     * Create a resource/internal project (e.g. notification-central). WARNING:
      * never use this for customer-facing satellite projects — satellites
      * require the enforcement flags enabled by createSatelliteProject().
      */
@@ -307,6 +307,34 @@ class ZitadelManagementService
             return ['id' => 'dry-run-project', 'name' => $name, 'dryRun' => true];
         }
         return $response;
+    }
+
+    public function renameProject(string $id, string $newName, array $project): array
+    {
+        $boolField = static function (string $camel, string $snake) use ($project): bool {
+            $value = $project[$camel] ?? $project[$snake] ?? false;
+            if (is_bool($value)) {
+                return $value;
+            }
+            if (is_int($value)) {
+                return $value !== 0;
+            }
+            return filter_var($value, FILTER_VALIDATE_BOOLEAN);
+        };
+        $privateLabeling = $project['privateLabelingSetting'] ?? $project['private_labeling_setting'] ?? 'PRIVATE_LABELING_SETTING_UNSPECIFIED';
+        $privateLabeling = $this->normalizedEnumValue($privateLabeling, [
+            0 => 'PRIVATE_LABELING_SETTING_UNSPECIFIED',
+            1 => 'PRIVATE_LABELING_SETTING_ENFORCE_PROJECT_RESOURCE_OWNER_POLICY',
+            2 => 'PRIVATE_LABELING_SETTING_ALLOW_LOGIN_USER_RESOURCE_OWNER_POLICY',
+        ]);
+
+        return $this->request('PUT', '/management/v1/projects/' . rawurlencode($id), [
+            'name' => $newName,
+            'projectRoleAssertion' => $boolField('projectRoleAssertion', 'project_role_assertion'),
+            'projectRoleCheck' => $boolField('projectRoleCheck', 'project_role_check'),
+            'hasProjectCheck' => $boolField('hasProjectCheck', 'has_project_check'),
+            'privateLabelingSetting' => $privateLabeling !== '' ? $privateLabeling : 'PRIVATE_LABELING_SETTING_UNSPECIFIED',
+        ], true, true);
     }
 
     /**
