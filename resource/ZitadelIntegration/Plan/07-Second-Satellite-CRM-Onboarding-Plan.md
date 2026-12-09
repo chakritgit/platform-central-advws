@@ -1,6 +1,6 @@
 # Stage 4a — Second Satellite Onboarding: crm.advws.com Implementation Plan
 
-Status: **draft** — created 2026-12-09
+Status: **validated in production** — created 2026-12-09, validated 2026-12-09
 Related docs: `02-Satellite-Federated-SSO-and-Multi-Tenancy.md` (the contract),
 `06-Stage3-Provisioning-Automation-Plan.md` (the provisioning machinery this
 extends), hr.advws.com `SsoController`/`ZitadelOidcProvider` (the validated
@@ -221,3 +221,28 @@ C4  CRM: ZitadelOidcProvider port + SsoController + login-page button
 C5  validation steps 1-6 against test tenants
 C6  pilot customer tenant + validation record + doc updates
 ```
+
+## Validation record — 2026-12-09 (production, crm.advws.com)
+
+All exit criteria passed against live production tenant ADVWS-Tenant (central tenant id 1):
+
+- **C1** provisionSatellite created project 403161211086088819, roles idempotently, OIDC app 403161214156313893 with config mirrored from the validated hr app (refresh-token grant included — proof the template-mirroring approach earns its keep). Secret captured to k8s.
+- **C2** migration 116 applied; sso_subject non-unique index (per-(email,tenant) model — one subject links multiple rows).
+- **C3** adapter live: push upserts per-(email,tenant) rows with !central! provenance marker + seeded SSO Admin/Member roles; removal deactivates (is_active=0) rather than deleting — verified: row preserved, re-provisioning reactivated same row, no duplicate.
+- **C4** full OIDC flow validated: login → zitadel → callback → direct dashboard landing. Lazy linking confirmed: sso_subject populated, auth_provider=zitadel after first login.
+- **Deprovisioning round-trip**: exactly 1 grant revoked, correctly scoped (hr grants untouched); is_active=0; SPA bootstrap 401; restore clean.
+- **Defects found and fixed during validation** (each a genuine second-satellite catch):
+  1. Satellite tenant lookup keyed by central public_id instead of link remote_public_id — latent in the hr adapter too (central commit 94f9a81).
+  2. /sso/* unreachable in production — ingress only proxies /api/* to PHP-FPM; moved to /api/sso/* (crm commit 81b756e1). Same trap documented in-codebase for /files and /api/v1/liff; also explains why /saml/* never worked in production.
+  3. Session loss across the callback: openid-connect-php pre-starts a native PHP session before the DI session service resolves, skipping Phalcon save-handler registration — auth landed in native sess_<id> files while the unprefixed Stream adapter read bare <id> files. Fixed by aligning adapter prefix sess_ (crm commit a4d268d9), documented in crm AGENTS.md.
+
+Remaining fast-follows (documented, non-blocking): zitadel logout chaining, Keycloak button label i18n rename, dry-run says "delete" where crm removal deactivates, picker test with a second granted org, pre-existing CRM password-security observations (unsalted sha256; form-login missing is_active check at LoginController.php:65).
+
+## Validation record addendum — 2026-12-09 (picker, logout, hardening, scoped credential)
+
+- **Multi-tenant picker validated live**: user granted crm roles in two tenant orgs (super-admin @ ADVWS-Tenant, SSO Member @ stage2) — callback rendered the workspace picker, both selections landed with correct effective role behavior. Every code path of the federated design has now executed in production.
+- **Logout chaining** (crm commit 102eef65): /api/sso/logout destroys the PHP session then chains into zitadel end_session with the callback-captured id_token hint; re-login requires the zitadel password again. The legacy /auth/login/logout was unreachable in production (non-/api ingress trap) and the SPA logout never hit the backend at all — both fixed.
+- **Switch workspace menu item** (crm commit 889e5535): re-runs /api/sso/login — the live zitadel session makes the round-trip passwordless and the picker re-presents. No switching logic of its own.
+- **Password security hardening** (crm commits 50cbe65b, f4dd6356): bcrypt migration with transparent legacy-sha256 verify + upgrade-on-login; all login paths enforce is_active at lookup; change-password endpoint fixed to verify in PHP rather than SQL-string comparison. Deployed and validated.
+- **Scoped machine credential validated**: instance-level IAM_ORG_MANAGER membership for the provisioner service account — verifyFixture 58/58, runtime operations clean. Key learning: zitadel instance roles only confer instance-wide power when assigned at the instance level; org-level assignment yields the confusing half-working state (management API yes, admin API no). PAT rotated after rotation, owner assignment removed; owner PAT is break-glass-only.
+- **Back-channel logout — decision**: not built, deliberately. Zitadel does not push session-revocation webhooks for grant changes, so no satellite machinery could react anyway. The enforcement answer is what CRM already does: /api/auth/session-token re-validates is_active on every SPA bootstrap, and zitadel grant revocation blocks re-authentication at the identity layer. Documented here as the standing decision unless zitadel grows revocation events.
