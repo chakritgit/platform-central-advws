@@ -595,6 +595,10 @@ class ZitadelProvisioningService extends Injectable
             $this->pushCrmRows($system, $tenant, $email, $displayName, $role);
             return;
         }
+        if ($system === 'executive') {
+            $this->pushExecutiveRows($system, $tenant, $email, $displayName, $role);
+            return;
+        }
         $this->pushHrRows($system, $tenant, $email, $displayName, $role);
     }
 
@@ -760,6 +764,110 @@ class ZitadelProvisioningService extends Injectable
     }
 
     /**
+     * Executive-shaped push: like CRM, one admin_users row per (email,
+     * tenant) — the row's existence in the tenant IS the membership. The
+     * tenant_user_map table exists in Executive's schema as a legacy artifact
+     * but is not part of its authentication or tenant-resolution path.
+     *
+     * Never touches password_hash, sso_subject, or role_id of an existing
+     * row; re-provisioning reactivates a deactivated row because the operator
+     * is explicitly granting access again.
+     */
+    private function pushExecutiveRows(string $system, array $tenant, string $email, string $displayName, string $role): void
+    {
+        $db = $this->di->get('tenantSyncService')->satelliteDb($system);
+        if ($db === null) {
+            throw new \RuntimeException("no satellite database configured for system '{$system}'");
+        }
+
+        foreach (['admin_users', 'roles', 'tenants'] as $table) {
+            $exists = $db->fetchOne("SHOW TABLES LIKE '{$table}'", DbEnum::FETCH_NUM);
+            if (!$exists) {
+                throw new \RuntimeException("satellite '{$system}' has no {$table} table — contract incompatible, skipping");
+            }
+        }
+
+        $remoteTenant = $db->fetchOne(
+            "SELECT id FROM tenants WHERE public_id = :pid LIMIT 1",
+            DbEnum::FETCH_ASSOC,
+            ['pid' => $this->satelliteTenantKey($tenant, $system)]
+        );
+        if (!$remoteTenant) {
+            throw new \RuntimeException("tenant not replicated to '{$system}' yet — sync the tenant link first");
+        }
+        $remoteTenantId = (int) $remoteTenant['id'];
+
+        $existing = $db->fetchOne(
+            "SELECT id FROM admin_users WHERE email = :email AND tenant_id = :tid LIMIT 1",
+            DbEnum::FETCH_ASSOC,
+            ['email' => $email, 'tid' => $remoteTenantId]
+        );
+        if ($existing) {
+            // Name converges and access is explicitly (re)granted; credentials,
+            // SSO linkage, and role assignment never do.
+            $db->execute(
+                "UPDATE admin_users SET name = :name, is_active = 1 WHERE id = :id",
+                ['name' => $displayName, 'id' => (int) $existing['id']]
+            );
+            return;
+        }
+
+        $roleId = $this->ensureExecutiveSeedRole($db, $remoteTenantId, $role);
+        // Same provenance marker as CRM: Executive password hashes are also
+        // sha256 hex, so '!central!' is the only reliable central-provisioned
+        // marker at removal time and can never collide with a real login.
+        $garbageHash = '!central!' . hash('sha256', (string) random_bytes(32));
+        $db->execute(
+            "INSERT INTO admin_users (public_id, tenant_id, name, email, password_hash, auth_provider, role_id, is_active) " .
+            "VALUES (UUID(), :tid, :name, :email, :hash, 'local', :role_id, 1)",
+            [
+                'tid' => $remoteTenantId,
+                'name' => $displayName,
+                'email' => $email,
+                'hash' => $garbageHash,
+                'role_id' => $roleId,
+            ]
+        );
+    }
+
+    /**
+     * Find-or-create the Executive tenant-scoped bootstrap role. ZITADEL
+     * super-admin intentionally maps to the native `Super Admin` role name:
+     * Executive's SPA has exact-role-name affordances for that tenant
+     * governor. The lower coarse roles use dedicated SSO seed roles so they
+     * do not silently inherit a tenant's customized native Admin/Member rows.
+     * As with CRM, central never manages permissions after creation.
+     */
+    private function ensureExecutiveSeedRole($db, int $remoteTenantId, string $zitadelRole): int
+    {
+        if ($zitadelRole === 'super-admin') {
+            $roleName = 'Super Admin';
+            $permissions = ['*'];
+        } elseif ($zitadelRole === 'admin') {
+            $roleName = 'SSO Admin';
+            $permissions = ['read', 'write', 'update'];
+        } else {
+            $roleName = 'SSO Member';
+            $permissions = ['read', 'write'];
+        }
+
+        $existing = $db->fetchOne(
+            "SELECT id FROM roles WHERE tenant_id = :tid AND name = :name LIMIT 1",
+            DbEnum::FETCH_ASSOC,
+            ['tid' => $remoteTenantId, 'name' => $roleName]
+        );
+        if ($existing) {
+            return (int) $existing['id'];
+        }
+
+        $db->execute(
+            "INSERT INTO roles (public_id, tenant_id, name, permissions, created_at) VALUES (UUID(), :tid, :name, :perms, NOW())",
+            ['tid' => $remoteTenantId, 'name' => $roleName, 'perms' => json_encode($permissions)]
+        );
+        return (int) $db->lastInsertId();
+    }
+
+    /**
      * Remove the tenant membership in the satellite. HR keeps the admin_users
      * row deliberately — other tenants may still reference it.
      */
@@ -772,6 +880,10 @@ class ZitadelProvisioningService extends Injectable
 
         if ($system === 'crm') {
             $this->pullCrmMembership($db, $tenant, $email);
+            return;
+        }
+        if ($system === 'executive') {
+            $this->pullExecutiveMembership($db, $tenant, $email);
             return;
         }
 
@@ -805,6 +917,23 @@ class ZitadelProvisioningService extends Injectable
             "WHERE au.email = :email AND t.public_id = :pid " .
             "AND (au.sso_subject IS NOT NULL OR au.password_hash LIKE '!central!%')",
             ['email' => $email, 'pid' => $this->satelliteTenantKey($tenant, 'crm')]
+        );
+    }
+
+    /**
+     * Executive membership removal follows the CRM shape: the per-tenant row
+     * may own operational records, so removal deactivates rather than deletes.
+     * The same SSO-linked/central-provisioned provenance guard applies;
+     * pre-existing password users with neither marker are left untouched.
+     */
+    private function pullExecutiveMembership($db, array $tenant, string $email): void
+    {
+        $db->execute(
+            "UPDATE admin_users au JOIN tenants t ON t.id = au.tenant_id " .
+            "SET au.is_active = 0 " .
+            "WHERE au.email = :email AND t.public_id = :pid " .
+            "AND (au.sso_subject IS NOT NULL OR au.password_hash LIKE '!central!%')",
+            ['email' => $email, 'pid' => $this->satelliteTenantKey($tenant, 'executive')]
         );
     }
 

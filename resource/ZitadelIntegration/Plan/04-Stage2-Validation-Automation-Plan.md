@@ -84,6 +84,7 @@ flow in v1 (documented as a Stage 3 hardening item).
 | `findProjectByName(string $name): ?array` | `POST /management/v1/projects/_search` | needed to resolve the `hr` project id |
 | `findProjectById(string $id): ?array` | `GET /management/v1/projects/{id}` | numeric project references |
 | `createProject(string $name): array` / `ensureProject(string $name): array` | `POST /management/v1/projects` / composite | creates resource projects such as `notification-central` |
+| `renameProject(string $id, string $newName, array $project): array` | `PUT /management/v1/projects/{id}` | renames a project while re-sending its existing enforcement/private-labeling settings because the v1 update replaces project configuration as a unit |
 | `listApps` / `findAppByName` | `POST /management/v1/projects/{id}/apps/_search` | idempotent application lookup |
 | `createNotificationPkceApp` / `updateNotificationPkceAppConfig` | `POST/PUT /management/v1/projects/{id}/apps…` | dedicated public user-agent PKCE client with JWT access tokens and no secret |
 | `grantProjectToOrg(string $projectId, string $orgId, array $roleKeys): array` | `POST /management/v1/projects/{id}/grants` | **the key org-tenancy operation**; response carries the project grant id |
@@ -132,6 +133,8 @@ idempotent (search-before-create) and print machine-checkable output lines
 | `zitadel ensureOrg <name>` | `ensureOrgAction` | ensureOrg, print org id |
 | `zitadel grantProject <projectName> <orgId> <roles>` | `grantProjectAction` | grant project to org, print project grant id |
 | `zitadel ensureProject <name>` | `ensureProjectAction` | find-or-create a project and print its id |
+| `zitadel projectInfo <project>` | `projectInfoAction` | read-only project inspection by numeric id or exact name in the owner-org context |
+| `zitadel renameProject <project> <newName>` | `renameProjectAction` | rename a project while preserving its id, applications, grants, and existing enforcement settings; refuses if another project already uses the target name |
 | `zitadel ensureNotificationApp <project> <name> <redirectUri> <postLogoutUri>` | `ensureNotificationAppAction` | find-or-create the public notification PKCE app; existing drift requires explicit `--reconcile` |
 | `zitadel ensureUser <email> <homeOrgId> [--password=…]` | `ensureUserAction` | instance-wide search first; create human user if missing, print user id |
 | `zitadel grantUser <email> <projectName> <orgId> <role>` | `grantUserAction` | resolve project grant for org, create user grant with correct `projectGrantId` |
@@ -160,6 +163,13 @@ Use `--dry-run` first when validating a new PAT or owner-org context. The second
 command prints the public PKCE `client_id` required by the Notification Hub's
 `ZITADEL_CLIENT_SYSTEM_MAP`. It never prints or requires a client secret because
 the app is created with `OIDC_AUTH_METHOD_TYPE_NONE`.
+
+`ensureProject` is find-or-create, not a rename. If an existing `notification-hub`
+project must become `notification-central` while preserving its ID, applications,
+and grants, use `zitadel projectInfo` to confirm the source/target state first,
+then `zitadel renameProject notification-hub notification-central --yes`. The
+rename command refuses to proceed when a different project already owns the
+target name.
 
 Argument-passing detail to settle in implementation: Phalcon CLI passes extra
 params positionally to the action; `--flags` need manual parsing from `$argv` or

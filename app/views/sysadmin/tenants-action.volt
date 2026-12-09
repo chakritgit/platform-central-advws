@@ -309,12 +309,18 @@
                                 </a>
                                 <button type="submit" id="tenant-submit"
                                     class="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors font-medium text-sm shadow-sm disabled:opacity-70 disabled:cursor-not-allowed">
-                                    <i id="tenant-submit-spinner" class="fas fa-circle-notch fa-spin hidden"></i>
+                                    <span id="tenant-submit-spinner" class="hidden">
+                                        <i class="fas fa-circle-notch fa-spin"></i>
+                                    </span>
                                     {% if mode == 'edit' %}
-                                    <i id="tenant-submit-icon" class="fas fa-save"></i>
+                                    <span id="tenant-submit-icon">
+                                        <i class="fas fa-save"></i>
+                                    </span>
                                     <span>{{ t('common.save') }}</span>
                                     {% else %}
-                                    <i id="tenant-submit-icon" class="fas fa-plus"></i>
+                                    <span id="tenant-submit-icon">
+                                        <i class="fas fa-plus"></i>
+                                    </span>
                                     <span>{{ t('common.create') }}</span>
                                     {% endif %}
                                 </button>
