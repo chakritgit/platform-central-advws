@@ -1,6 +1,6 @@
 # Stage 4a — Second Satellite Onboarding: crm.advws.com Implementation Plan
 
-Status: **draft** — created 2026-12-09
+Status: **validated in production** — created 2026-12-09, validated 2026-12-09
 Related docs: `02-Satellite-Federated-SSO-and-Multi-Tenancy.md` (the contract),
 `06-Stage3-Provisioning-Automation-Plan.md` (the provisioning machinery this
 extends), hr.advws.com `SsoController`/`ZitadelOidcProvider` (the validated
@@ -221,3 +221,19 @@ C4  CRM: ZitadelOidcProvider port + SsoController + login-page button
 C5  validation steps 1-6 against test tenants
 C6  pilot customer tenant + validation record + doc updates
 ```
+
+## Validation record — 2026-12-09 (production, crm.advws.com)
+
+All exit criteria passed against live production tenant ADVWS-Tenant (central tenant id 1):
+
+- **C1** provisionSatellite created project 403161211086088819, roles idempotently, OIDC app 403161214156313893 with config mirrored from the validated hr app (refresh-token grant included — proof the template-mirroring approach earns its keep). Secret captured to k8s.
+- **C2** migration 116 applied; sso_subject non-unique index (per-(email,tenant) model — one subject links multiple rows).
+- **C3** adapter live: push upserts per-(email,tenant) rows with !central! provenance marker + seeded SSO Admin/Member roles; removal deactivates (is_active=0) rather than deleting — verified: row preserved, re-provisioning reactivated same row, no duplicate.
+- **C4** full OIDC flow validated: login → zitadel → callback → direct dashboard landing. Lazy linking confirmed: sso_subject populated, auth_provider=zitadel after first login.
+- **Deprovisioning round-trip**: exactly 1 grant revoked, correctly scoped (hr grants untouched); is_active=0; SPA bootstrap 401; restore clean.
+- **Defects found and fixed during validation** (each a genuine second-satellite catch):
+  1. Satellite tenant lookup keyed by central public_id instead of link remote_public_id — latent in the hr adapter too (central commit 94f9a81).
+  2. /sso/* unreachable in production — ingress only proxies /api/* to PHP-FPM; moved to /api/sso/* (crm commit 81b756e1). Same trap documented in-codebase for /files and /api/v1/liff; also explains why /saml/* never worked in production.
+  3. Session loss across the callback: openid-connect-php pre-starts a native PHP session before the DI session service resolves, skipping Phalcon save-handler registration — auth landed in native sess_<id> files while the unprefixed Stream adapter read bare <id> files. Fixed by aligning adapter prefix sess_ (crm commit a4d268d9), documented in crm AGENTS.md.
+
+Remaining fast-follows (documented, non-blocking): zitadel logout chaining, Keycloak button label i18n rename, dry-run says "delete" where crm removal deactivates, picker test with a second granted org, pre-existing CRM password-security observations (unsalted sha256; form-login missing is_active check at LoginController.php:65).
