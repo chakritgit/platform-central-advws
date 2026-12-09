@@ -368,8 +368,7 @@
                         <table class="w-full text-left text-sm">
                             <thead class="bg-slate-50 text-slate-700 font-semibold border-b border-slate-200">
                                 <tr>
-                                    <th class="px-5 sm:px-6 py-3">{{ t('sysadmin.links.system') }}</th>
-                                    <th class="px-5 sm:px-6 py-3">{{ t('sysadmin.links.remote_public_id') }}</th>
+                                    <th class="px-5 sm:px-6 py-3">{{ t('sysadmin.links.system') }} / {{ t('sysadmin.links.remote_public_id') }}</th>
                                     <th class="px-5 sm:px-6 py-3">{{ t('sysadmin.links.remote_name') }}</th>
                                     <th class="px-5 sm:px-6 py-3 text-center">{{ t('sysadmin.links.sync_status') }}</th>
                                     <th class="px-5 sm:px-6 py-3">{{ t('sysadmin.links.last_synced_at') }}</th>
@@ -380,18 +379,20 @@
                                 {% for link in links %}
                                 <tr class="hover:bg-slate-50/80 transition-colors">
                                     <td class="px-5 sm:px-6 py-4">
-                                        <div class="flex items-center gap-2">
-                                            <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
+                                        <div class="flex items-start gap-2">
+                                            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
                                                 {% if systemTypes[link['system']] == 'metadata' %}
                                                 <i class="fas fa-database text-xs"></i>
                                                 {% else %}
                                                 <i class="fas fa-satellite-dish text-xs"></i>
                                                 {% endif %}
                                             </span>
-                                            <span class="font-medium text-slate-900 font-mono text-xs">{{ link['system']|escape }}</span>
+                                            <div class="min-w-0">
+                                                <div class="font-medium text-slate-900 font-mono text-xs">{{ link['system']|escape }}</div>
+                                                <div class="mt-1 text-slate-500 font-mono text-xs break-all">{{ (link['remote_public_id'] is not empty ? link['remote_public_id'] : '—')|escape }}</div>
+                                            </div>
                                         </div>
                                     </td>
-                                    <td class="px-5 sm:px-6 py-4 text-slate-500 font-mono text-xs break-all">{{ link['remote_public_id']|escape }}</td>
                                     <td class="px-5 sm:px-6 py-4 text-slate-600">{{ link['remote_name']|escape }}</td>
                                     <td class="px-5 sm:px-6 py-4 text-center">
                                         {% if link['sync_status'] == 'synced' %}
@@ -431,7 +432,7 @@
                                 </tr>
                                 {% if link['sync_status'] == 'failed' and link['last_error'] is not empty %}
                                 <tr class="bg-red-50/70">
-                                    <td colspan="6" class="px-5 sm:px-6 py-3">
+                                    <td colspan="5" class="px-5 sm:px-6 py-3">
                                         <details>
                                             <summary class="cursor-pointer text-xs font-medium text-red-700 hover:text-red-800">
                                                 {{ t('sysadmin.links.details') }}
