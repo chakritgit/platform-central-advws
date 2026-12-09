@@ -1,0 +1,216 @@
+# Stage 4a — Second Satellite Onboarding: crm.advws.com Implementation Plan
+
+Status: **draft** — created 2026-12-09
+Related docs: `02-Satellite-Federated-SSO-and-Multi-Tenancy.md` (the contract),
+`06-Stage3-Provisioning-Automation-Plan.md` (the provisioning machinery this
+extends), hr.advws.com `SsoController`/`ZitadelOidcProvider` (the validated
+reference implementation).
+
+## Goal
+
+Onboard crm.advws.com as the second federated-SSO satellite — the template
+validation proving the org-per-tenant design generalizes beyond HR. Covers the
+ZITADEL-side project, central-side provisioning adaptations, and the CRM-side
+OIDC integration, validated first against test tenants before any customer
+tenant is linked.
+
+## Production facts established (operator-confirmed 2026-12-09)
+
+1. **CRM is genuinely multi-tenant** — many customer tenants actively use the
+   deployment. Every change is a live-production change; validation uses test
+   tenants first, customer tenants last.
+2. **The per-tenant SAML path is vestigial** — never used by any customer.
+   It stays in place untouched (zero regression risk) but is legacy; OIDC is
+   the strategic path. No migration needed because there is nothing to migrate.
+3. Rollout shape: full org-aware pattern implemented directly (the HR-proven
+   design), validated in stages — test tenants first, one pilot customer
+   tenant, then general availability.
+
+## Architecture comparison — what makes CRM different from HR
+
+| Aspect | HR (validated template) | CRM (this plan) |
+|---|---|---|
+| Tenancy | `tenants` + many-to-many `tenant_user_map` | `tenants` + single-tenant FK `admin_users.tenant_id` |
+| User identity | one `admin_users` row per email, memberships via map | one row **per (email, tenant)** — email NOT unique globally |
+| Internal scoping | tenant membership is the only dimension | additional `companies` + `admin_user_company_mappings` dimension inside a tenant |
+| RBAC | `tenant_user_map.role` string (`tenant_admin`/`tenant_member`) | tenant-scoped `roles` table rows, `admin_users.role_id` FK |
+| Existing SSO | none before ZITADEL | vestigial per-tenant SAML (OneLogin), unused |
+| Post-auth artifacts | PHP session | JWT access+refresh **and** PHP session; SPA bridges via `/api/auth/session-token` |
+| Central awareness | full: tenant rows, `tenant_zitadel_orgs`, `tenant_peers` | partial: `tenants` sync COLUMN_MAP already registered (`public_id`,`name`); no zitadel tables yet |
+
+What is already in place centrally (discovered during planning — do not
+rebuild):
+
+- `TenantSystemLinks::SATELLITE_SYSTEMS` already includes `crm`.
+- `TenantSyncService::COLUMN_MAP['crm']` already replicates central tenant rows
+  (public_id + name) into the CRM `tenants` table.
+- `syncPeerDirectory` / `syncZitadelOrgDirectories` iterate all satellite
+  systems generically — they will write into CRM the moment CRM has the target
+  tables (`tenant_peers`, `tenant_zitadel_orgs`).
+
+## Design decisions
+
+### E1. User identity: per-(email, tenant) rows, picked across tenants
+
+CRM's existing model — one `admin_users` row per tenant membership — is kept.
+It fits org-per-tenant naturally: a ZITADEL grant in org X maps to the user row
+in CRM tenant X. A person with grants in two tenants has two rows; the SSO
+callback resolves all rows by subject/email and intersects with the
+grant-informed org→tenant mapping, exactly mirroring HR's picker logic but
+grouping rows per tenant instead of reading a map table.
+
+### E2. SSO subject column: new `sso_subject`, not reused `saml_id`
+
+Mirrors HR naming, keeps the vestigial SAML column's semantics honest, and
+costs one nullable column. Lazy linking by verified email populates it on
+first SSO login — same rule as HR: never overwrite an existing value, link
+exactly once, only when the zitadel email claim is verified.
+
+### E3. Authentication artifacts: reuse the SAML ACS bridge shape
+
+The SAML ACS already demonstrates CRM's external-identity convergence point:
+find user → issue JWT access+refresh → set PHP session → redirect, with the
+SPA picking tokens up through `/api/auth/session-token`. The OIDC callback
+produces the identical end state. No changes to JWT issuance, refresh flow,
+or the SPA token machinery.
+
+### E4. Role mapping: zitadel coarse roles seed tenant-scoped role rows
+
+ZITADEL `super-admin`/`admin`/`member` are coarse bootstrap roles (doc 02
+§2.2a); CRM-internal RBAC stays authoritative and tenant-admin-managed.
+Mapping rule for provisioning and first-login:
+
+- the satellite push assigns the tenant-scoped `roles` row named by
+  convention — `SSO Admin` for zitadel `super-admin`/`admin`, `SSO Member`
+  for zitadel `member` — creating that role row in the tenant if absent,
+  with a permission set the tenant admin can afterwards edit freely (it is
+  a normal CRM role);
+- role rows are seeded with a sensible default permission template
+  (SSO Admin ≈ full module access, SSO Member ≈ read+write core modules —
+  exact set fixed at implementation time from `PermissionMap::MODULES`);
+- central never manages permissions — only the initial role assignment.
+  Tenant admins reassign users to their own roles at will; the push never
+  rewrites `role_id` on an existing row (same non-destructive principle as
+  password hashes in HR).
+
+Implementation-time verification: confirm how `GatekeeperMiddleware` treats a
+null `role_id` — if null is survivable, initial assignment can also be
+deferred entirely to tenant admins; the seeded-role approach above is the
+default unless null proves harmless.
+
+### E5. Companies: central provisions tenant access only
+
+Company assignment is CRM-internal business structure — central never learns
+it. A provisioned user starts with zero company mappings; the tenant admin
+assigns companies inside CRM. Implementation-time verification: confirm the
+post-login UX with zero companies is a survivable empty state (or a
+"contact your administrator" state), not a crash or a redirect loop. If it
+is broken, the cheapest fix is a dedicated zero-company landing notice in
+the SPA, not central company knowledge.
+
+### E6. Satellite push adapter: per-system shape, HR extracted as the first
+
+`ZitadelProvisioningService::pushSatelliteRows` is currently HR-shaped
+(`tenant_user_map`, string `role` column, `must_change_password`).
+Refactor into per-system adapters:
+
+- **hr adapter** — extracted unchanged (regression: stage2 tenant push must
+  stay byte-equivalent in effect);
+- **crm adapter** — upsert `admin_users` keyed by `(email, tenant_id)` where
+  tenant_id resolves through the replicated central public_id; insert with
+  garbage `password_hash` (column is NOT NULL), `is_active=1`, the mapped
+  seeded role (E4); never overwrite `password_hash`/`sso_subject`/`role_id`
+  on existing rows; no tenant_user_map equivalent exists or is needed — the
+  row's existence in the tenant IS the membership;
+- removal deletes the `(email, tenant)` row when it is SSO-created
+  (`sso_subject` set); keeps it when `sso_subject` is null (pre-existing
+  password user — membership revocation is then enforcement-only via the
+  zitadel grant, matching HR's philosophy that zitadel is the enforcement
+  layer).
+
+### E7. tenant_user_map absence means the mirror is the only membership record
+
+In HR, membership state exists in three places (zitadel grant, mirror row,
+tenant_user_map). In CRM it exists in two (zitadel grant, the CRM row
+itself). The central `tenant_sso_users` mirror keeps its role as the
+operator-visible sync state machine unchanged.
+
+### E8. Entry points and picker UX
+
+- `/sso/login` on crm.advws.com — mirrors HR; linked from the CRM login page
+  as a "Sign in with SSO" button alongside the password form (coexistence,
+  no cutover — customer password users are untouched).
+- Tenant picker when grants span multiple CRM-linked tenants; auto-select on
+  single tenant. After tenant selection, the existing company-resolution
+  logic (`TenantResolver::findCompaniesForUser`) runs unchanged — the
+  company dimension stays downstream of tenant selection, exactly as the
+  SAML flow already does it.
+- Deep-link/returnUrl handling mirrors HR's tenant-aware returnUrl rules.
+
+### E9. ZITADEL-side objects
+
+- project `crm` in the owner org, roles `super-admin`/`admin`/`member` —
+  created by a small fixture-style CLI path reusing `ensureProject`
+  discipline (not a fixture JSON — these are production objects);
+- OIDC web application `crm.advws.com` in project `crm`, redirect URIs for
+  production + the test environment, token settings mirroring the HR app
+  (auth code, roles in token — verify against the HR app's exact settings
+  at implementation time);
+- per-tenant project grants then flow through the existing
+  `onboardTenant`/`addSsoUser` machinery unchanged — `--role=crm:admin`
+  already validates once the project exists.
+
+### E10. CRM-side tables
+
+Migration adds: `tenant_zitadel_orgs` (same shape as HR — org_id, org_name,
+tenant public id, synced_at), `tenant_peers` (same shape as HR), and
+`admin_users.sso_subject` nullable + index. Central replication fills the
+first two the moment they exist — verify with the stage2 tenant link before
+any CRM code depends on them.
+
+## Failure handling additions beyond plan 06's matrix
+
+| Step fails | State left | Retry path |
+|---|---|---|
+| crm adapter push: tenant not replicated | mirror row failed + error | retry after link sync |
+| role seeding fails inside push | mirror row failed; zitadel side complete | retry — enforcement unaffected |
+| zero-company login | user authenticated, no company scope | CRM-internal admin task; documented |
+
+## Non-goals
+
+- Migrating or removing the SAML path (vestigial but harmless; removal is a
+  separate cleanup decision).
+- Employee/customer-portal populations — CRM's customer-facing portal users
+  are out of scope exactly as HR's `employees` are.
+- Company-structure provisioning — permanently satellite-owned (E5).
+- Back-channel logout — Stage 4b concern, evaluated once across satellites.
+
+## Validation plan
+
+1. CRM migration applied in the CRM pod; confirm `tenant_zitadel_orgs` fills
+   for the stage2 tenant after a central re-sync.
+2. Link the stage2 test tenant to `crm` in central; `onboardTenant 2 --yes`
+   — expect the crm project grant created.
+3. `addSsoUser 2 <test-email> --role=crm:admin` — verify CRM-side rows:
+   `admin_users` row with correct tenant_id, garbage hash, seeded role;
+   mirror row synced.
+4. Browser: invite completion, first login at crm.advws.com/sso/login,
+   picker behavior with a second granted tenant, zero-company UX check,
+   password-login regression for an existing customer user (must be
+   untouched), logout round-trip.
+5. Deprovisioning: grant revoked → login rejected; CRM row handling per E6.
+6. HR regression: `verifyFixture` 58/58 and one HR SSO login — the adapter
+   refactor must not drift the HR push.
+7. Pilot: repeat for ONE real customer tenant with an operator-present
+   first login before declaring general availability.
+
+## Execution order
+
+```
+C1  crm project + OIDC app in ZITADEL (CLI, production objects)
+C2  CRM migration: tenant_zitadel_orgs, tenant_peers, sso_subject
+C3  central: adapter refactor (extract hr, add crm) + tests via stage2
+C4  CRM: ZitadelOidcProvider port + SsoController + login-page button
+C5  validation steps 1-6 against test tenants
+C6  pilot customer tenant + validation record + doc updates
+```
