@@ -1100,7 +1100,7 @@ class ZitadelManagementService
             'version' => 'OIDC_VERSION_1_0',
             'devMode' => false,
             'accessTokenType' => 'OIDC_TOKEN_TYPE_JWT',
-            'accessTokenRoleAssertion' => false,
+            'accessTokenRoleAssertion' => true,
             'idTokenRoleAssertion' => false,
             'idTokenUserinfoAssertion' => false,
             'clockSkew' => '0s',
