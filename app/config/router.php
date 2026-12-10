@@ -236,6 +236,14 @@ $router->addPost('/sysadmin/tenants/{id:[0-9]+}/sso-users/retry', [
     'controller' => 'sys-admin',
     'action' => 'ssoUsersRetry'
 ]);
+$router->addGet('/sysadmin/tenants/{id:[0-9]+}/sso-users/{row_id:[0-9]+}/diagnose', [
+    'controller' => 'sys-admin',
+    'action' => 'ssoUsersDiagnose'
+]);
+$router->addPost('/sysadmin/tenants/{id:[0-9]+}/sso-users/{row_id:[0-9]+}/repair', [
+    'controller' => 'sys-admin',
+    'action' => 'ssoUsersRepair'
+]);
 $router->addPost('/sysadmin/tenants/{id:[0-9]+}/sso-users/delete', [
     'controller' => 'sys-admin',
     'action' => 'ssoUsersDelete'

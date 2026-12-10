@@ -556,6 +556,69 @@ class SysAdminController extends Controller
     }
 
     /**
+     * Read-only diagnosis for one assignment. Unlike retry-by-email, this is
+     * available for synced rows too because mirror state is not live truth.
+     */
+    public function ssoUsersDiagnoseAction()
+    {
+        $id = (int) $this->dispatcher->getParam('id');
+        $rowId = (int) $this->dispatcher->getParam('row_id');
+        $tenant = $this->fetchTenant($id);
+        if (!$tenant) {
+            $this->flashSession->error($this->locale->t('sysadmin.flash.tenant_not_found'));
+            return $this->response->redirect('/sysadmin/tenants');
+        }
+
+        $row = $this->db->fetchOne(
+            "SELECT * FROM tenant_sso_users WHERE id = :row_id AND tenant_id = :tenant_id LIMIT 1",
+            DbEnum::FETCH_ASSOC,
+            ['row_id' => $rowId, 'tenant_id' => $id]
+        );
+        if (!$row) {
+            $this->flashSession->error($this->locale->t('sysadmin.flash.sso_user_not_found'));
+            return $this->response->redirect('/sysadmin/tenants/edit/' . $id);
+        }
+
+        $diagnosis = $this->di->get('zitadelProvisioningService')->diagnoseSyncRow($rowId);
+        $this->view->setVar('title', $this->locale->t('sysadmin.sso_users.diagnosis_title'));
+        $this->view->setVar('tenant', $tenant);
+        $this->view->setVar('ssoRow', $row);
+        $this->view->setVar('diagnosis', $diagnosis);
+        $this->view->pick('sysadmin/sso-user-diagnose');
+    }
+
+    /**
+     * Idempotently repair one assignment through the same convergence path as
+     * the CLI retry. Safe because it ensures intended grants/rows; it does not
+     * revoke extra access, delete users, or overwrite satellite-local roles.
+     */
+    public function ssoUsersRepairAction()
+    {
+        $id = (int) $this->dispatcher->getParam('id');
+        $rowId = (int) $this->dispatcher->getParam('row_id');
+        $diagnoseUrl = '/sysadmin/tenants/' . $id . '/sso-users/' . $rowId . '/diagnose';
+        $tenant = $this->fetchTenant($id);
+        if (!$tenant) {
+            $this->flashSession->error($this->locale->t('sysadmin.flash.tenant_not_found'));
+            return $this->response->redirect('/sysadmin/tenants');
+        }
+
+        $row = $this->db->fetchOne(
+            "SELECT id FROM tenant_sso_users WHERE id = :row_id AND tenant_id = :tenant_id LIMIT 1",
+            DbEnum::FETCH_ASSOC,
+            ['row_id' => $rowId, 'tenant_id' => $id]
+        );
+        if (!$row) {
+            $this->flashSession->error($this->locale->t('sysadmin.flash.sso_user_not_found'));
+            return $this->response->redirect('/sysadmin/tenants/edit/' . $id);
+        }
+
+        $result = $this->di->get('zitadelProvisioningService')->retrySyncRow($rowId);
+        $this->flashProvisioningResult($result, 'sysadmin.flash.sso_user_synced');
+        return $this->response->redirect($diagnoseUrl);
+    }
+
+    /**
      * Retry convergence for every failed mirror row of one user.
      */
     public function ssoUsersRetryAction()
