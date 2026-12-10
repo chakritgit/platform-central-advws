@@ -588,6 +588,11 @@
                                                     {% elseif assignment['sync_status'] == 'failed' %}bg-red-500
                                                     {% else %}bg-amber-500{% endif %}"></span>
                                                 {{ assignment['system']|escape }}: {{ assignment['role']|escape }}
+                                                <a href="/sysadmin/tenants/{{ tenant['id']|escape }}/sso-users/{{ assignment['id']|escape }}/diagnose"
+                                                    class="ml-0.5 inline-flex items-center justify-center rounded-full p-0.5 hover:bg-white/70 transition-colors"
+                                                    title="{{ t('sysadmin.sso_users.diagnose') }}" aria-label="{{ t('sysadmin.sso_users.diagnose') }}">
+                                                    <i class="fas fa-stethoscope"></i>
+                                                </a>
                                             </span>
                                             {% endfor %}
                                         </div>

@@ -490,6 +490,157 @@ class ZitadelProvisioningService extends Injectable
     }
 
     /**
+     * Read-only diagnosis for one mirror assignment. The checks mirror the
+     * login-time dependency chain without changing ZITADEL or satellite state.
+     * Each check carries whether the normal retry convergence can repair it.
+     *
+     * @return array{ok:bool,repairable:bool,row:?array,checks:array<int,array{key:string,status:string,message:string,repairable:bool}>}
+     */
+    public function diagnoseSyncRow(int $rowId): array
+    {
+        $out = ['ok' => true, 'repairable' => false, 'row' => null, 'checks' => []];
+        $add = static function (string $key, string $status, string $message, bool $repairable = false) use (&$out): void {
+            $out['checks'][] = compact('key', 'status', 'message', 'repairable');
+            if ($status === 'fail') {
+                $out['ok'] = false;
+            }
+            if ($repairable && $status !== 'pass') {
+                $out['repairable'] = true;
+            }
+        };
+
+        $row = $this->db->fetchOne(
+            "SELECT * FROM tenant_sso_users WHERE id = :id LIMIT 1",
+            DbEnum::FETCH_ASSOC,
+            ['id' => $rowId]
+        );
+        if (!$row) {
+            $add('mirror_row', 'fail', 'mirror row not found');
+            return $out;
+        }
+        $out['row'] = $row;
+        $add('mirror_row', 'pass', "central mirror row exists ({$row['system']}: {$row['role']})");
+
+        $tenant = $this->fetchTenant((int) $row['tenant_id']);
+        if ($tenant === null) {
+            $add('tenant', 'fail', 'central tenant not found');
+            return $out;
+        }
+
+        $orgId = $this->zitadelOrgId((int) $row['tenant_id']);
+        if ($orgId === null) {
+            $add('zitadel_org_link', 'fail', 'tenant has no zitadel organization link');
+            return $out;
+        }
+        $add('zitadel_org_link', 'pass', "tenant is linked to zitadel org {$orgId}");
+
+        try {
+            $zitadel = $this->zitadel();
+        } catch (\Throwable $e) {
+            $add('zitadel_connection', 'fail', 'zitadel management access failed: ' . $e->getMessage());
+            return $out;
+        }
+
+        $email = (string) $row['email'];
+        $userId = '';
+        try {
+            $users = $zitadel->findUsersByEmail($email);
+            if (count($users) !== 1) {
+                $add('zitadel_user', 'fail', 'expected exactly one zitadel user for this email, found ' . count($users), count($users) === 0);
+            } else {
+                $user = $users[0];
+                $userId = (string) ($user['userId'] ?? $user['id'] ?? '');
+                $state = (string) ($user['state'] ?? '');
+                $verified = (bool) ($user['human']['email']['isVerified'] ?? false);
+                $add('zitadel_user', 'pass', "zitadel user {$userId} exists" . ($state !== '' ? " ({$state})" : ''));
+                if ($state !== '' && $state !== 'USER_STATE_ACTIVE') {
+                    $add('zitadel_user_state', 'fail', "zitadel user state is {$state}");
+                }
+                if (!$verified) {
+                    $add('zitadel_user_email', 'fail', 'zitadel email is not verified');
+                }
+                $mirrorUserId = trim((string) ($row['zitadel_user_id'] ?? ''));
+                if ($mirrorUserId !== '' && $mirrorUserId !== $userId) {
+                    $add('mirror_user_id', 'warn', "mirror user id {$mirrorUserId} differs from resolved user {$userId}", true);
+                }
+            }
+        } catch (\Throwable $e) {
+            $add('zitadel_user', 'fail', 'user lookup failed: ' . $e->getMessage());
+        }
+
+        $projectName = $this->projectNameForSystem((string) $row['system']);
+        $projectId = null;
+        $projectGrantId = '';
+        try {
+            $project = $zitadel->findProjectByName($projectName);
+            if ($project === null) {
+                $add('project', 'fail', "zitadel project '{$projectName}' not found");
+            } else {
+                $projectId = ZitadelManagementService::projectId($project);
+                $add('project', 'pass', "project '{$projectName}' exists ({$projectId})");
+                $disabledFlags = [];
+                foreach (['projectRoleAssertion', 'projectRoleCheck', 'hasProjectCheck'] as $flag) {
+                    if (empty($project[$flag])) {
+                        $disabledFlags[] = $flag;
+                    }
+                }
+                if ($disabledFlags !== []) {
+                    $add('project_flags', 'fail', 'project flags disabled: ' . implode(', ', $disabledFlags));
+                } else {
+                    $add('project_flags', 'pass', 'project enforcement flags are enabled');
+                }
+
+                $projectGrant = $zitadel->findProjectGrant($projectId, $orgId);
+                if ($projectGrant === null) {
+                    $add('project_grant', 'fail', "project is not granted to tenant org {$orgId}", true);
+                } else {
+                    $projectGrantId = ZitadelManagementService::projectGrantId($projectGrant);
+                    $grantRoles = array_map('strval', $projectGrant['grantedRoleKeys'] ?? $projectGrant['roleKeys'] ?? []);
+                    if (!in_array((string) $row['role'], $grantRoles, true)) {
+                        $add('project_grant', 'fail', "project grant {$projectGrantId} does not include role {$row['role']}", true);
+                    } else {
+                        $add('project_grant', 'pass', "project grant {$projectGrantId} exists and includes {$row['role']}");
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            $add('project', 'fail', 'project lookup failed: ' . $e->getMessage());
+        }
+
+        if ($userId !== '' && $projectId !== null && $projectGrantId !== '') {
+            try {
+                $grants = $zitadel->listUserGrants($userId, $projectId, $orgId);
+                $matching = null;
+                foreach ($grants as $grant) {
+                    if ((string) ($grant['projectGrantId'] ?? '') === $projectGrantId) {
+                        $matching = $grant;
+                        break;
+                    }
+                }
+                if ($matching === null) {
+                    $add('user_grant', 'fail', 'user has no grant for this project in the tenant org context', true);
+                } elseif (!in_array((string) $row['role'], array_map('strval', $matching['roleKeys'] ?? []), true)) {
+                    $add('user_grant', 'fail', "correctly scoped user grant exists but lacks role {$row['role']}", true);
+                } else {
+                    $add('user_grant', 'pass', "correctly scoped user grant exists with role {$row['role']}");
+                }
+            } catch (\Throwable $e) {
+                $add('user_grant', 'fail', 'user grant lookup failed: ' . $e->getMessage());
+            }
+        }
+
+        try {
+            foreach ($this->diagnoseSatelliteRows((string) $row['system'], $tenant, $email, $userId) as $check) {
+                $add($check['key'], $check['status'], $check['message'], $check['repairable']);
+            }
+        } catch (\Throwable $e) {
+            $add('satellite_check', 'fail', "satellite '{$row['system']}' diagnosis failed: {$e->getMessage()}");
+        }
+
+        return $out;
+    }
+
+    /**
      * D11 warning set: linked satellites with zero super-admin assignments.
      *
      * @return string[]
@@ -935,6 +1086,122 @@ class ZitadelProvisioningService extends Injectable
             "AND (au.sso_subject IS NOT NULL OR au.password_hash LIKE '!central!%')",
             ['email' => $email, 'pid' => $this->satelliteTenantKey($tenant, 'executive')]
         );
+    }
+
+    /**
+     * Satellite-side read-only checks used by diagnoseSyncRow(). The shape
+     * follows pushSatelliteRows(): HR-like systems use admin_users +
+     * tenant_user_map; CRM/Executive use one per-tenant admin_users row.
+     *
+     * @return array<int,array{key:string,status:string,message:string,repairable:bool}>
+     */
+    private function diagnoseSatelliteRows(string $system, array $tenant, string $email, string $expectedUserId): array
+    {
+        $checks = [];
+        $add = static function (string $key, string $status, string $message, bool $repairable = false) use (&$checks): void {
+            $checks[] = compact('key', 'status', 'message', 'repairable');
+        };
+
+        try {
+            $db = $this->di->get('tenantSyncService')->satelliteDb($system);
+        } catch (\Throwable $e) {
+            $add('satellite_connection', 'fail', "satellite '{$system}' database check failed: {$e->getMessage()}");
+            return $checks;
+        }
+        if ($db === null) {
+            $add('satellite_connection', 'fail', "no satellite database configured for system '{$system}'");
+            return $checks;
+        }
+
+        $tableExists = static function (string $table) use ($db): bool {
+            return (bool) $db->fetchOne("SHOW TABLES LIKE '{$table}'", DbEnum::FETCH_NUM);
+        };
+        $columnExists = static function (string $table, string $column) use ($db): bool {
+            return (bool) $db->fetchOne("SHOW COLUMNS FROM `{$table}` LIKE '{$column}'", DbEnum::FETCH_NUM);
+        };
+
+        $isPerTenantRow = in_array($system, ['crm', 'executive'], true);
+        $requiredTables = $isPerTenantRow ? ['admin_users', 'roles', 'tenants'] : ['admin_users', 'tenant_user_map', 'tenants'];
+        foreach ($requiredTables as $table) {
+            if (!$tableExists($table)) {
+                $add('satellite_schema', 'fail', "satellite '{$system}' has no {$table} table");
+                return $checks;
+            }
+        }
+
+        $tenantKey = $this->satelliteTenantKey($tenant, $system);
+        $remoteTenant = $db->fetchOne(
+            "SELECT id FROM tenants WHERE public_id = :pid LIMIT 1",
+            DbEnum::FETCH_ASSOC,
+            ['pid' => $tenantKey]
+        );
+        if (!$remoteTenant) {
+            $add('satellite_tenant', 'fail', "tenant is not replicated to '{$system}' — sync the tenant link first");
+            return $checks;
+        }
+        $remoteTenantId = (int) $remoteTenant['id'];
+        $add('satellite_tenant', 'pass', "tenant exists in '{$system}'");
+
+        $hasSsoSubject = $columnExists('admin_users', 'sso_subject');
+        if (!$hasSsoSubject) {
+            $add('satellite_schema', 'fail', "satellite '{$system}' admin_users has no sso_subject column");
+            return $checks;
+        }
+
+        if ($isPerTenantRow) {
+            $userRow = $db->fetchOne(
+                "SELECT id, is_active, sso_subject FROM admin_users WHERE email = :email AND tenant_id = :tid LIMIT 1",
+                DbEnum::FETCH_ASSOC,
+                ['email' => $email, 'tid' => $remoteTenantId]
+            );
+            if (!$userRow) {
+                $add('satellite_user', 'fail', "active user row is missing in '{$system}'", true);
+            } else {
+                if ((int) ($userRow['is_active'] ?? 0) !== 1) {
+                    $add('satellite_user', 'fail', "user row exists in '{$system}' but is inactive", true);
+                } else {
+                    $add('satellite_user', 'pass', "active user row exists in '{$system}'");
+                }
+                $linkedSub = trim((string) ($userRow['sso_subject'] ?? ''));
+                if ($linkedSub !== '' && $expectedUserId !== '' && $linkedSub !== $expectedUserId) {
+                    $add('satellite_subject', 'fail', "satellite row is linked to a different zitadel subject ({$linkedSub})");
+                } else {
+                    $add('satellite_subject', 'pass', 'satellite sso subject is compatible');
+                }
+            }
+            return $checks;
+        }
+
+        $userRow = $db->fetchOne(
+            "SELECT id, sso_subject FROM admin_users WHERE email = :email LIMIT 1",
+            DbEnum::FETCH_ASSOC,
+            ['email' => $email]
+        );
+        if (!$userRow) {
+            $add('satellite_user', 'fail', "user row is missing in '{$system}'", true);
+            return $checks;
+        }
+        $add('satellite_user', 'pass', "user row exists in '{$system}'");
+
+        $linkedSub = trim((string) ($userRow['sso_subject'] ?? ''));
+        if ($linkedSub !== '' && $expectedUserId !== '' && $linkedSub !== $expectedUserId) {
+            $add('satellite_subject', 'fail', "satellite row is linked to a different zitadel subject ({$linkedSub})");
+        } else {
+            $add('satellite_subject', 'pass', 'satellite sso subject is compatible');
+        }
+
+        $membership = $db->fetchOne(
+            "SELECT admin_user_id FROM tenant_user_map WHERE admin_user_id = :uid AND tenant_id = :tid LIMIT 1",
+            DbEnum::FETCH_ASSOC,
+            ['uid' => (int) $userRow['id'], 'tid' => $remoteTenantId]
+        );
+        if (!$membership) {
+            $add('satellite_membership', 'fail', "tenant membership is missing in '{$system}'", true);
+        } else {
+            $add('satellite_membership', 'pass', "tenant membership exists in '{$system}'");
+        }
+
+        return $checks;
     }
 
     private function upsertMirrorRow(
