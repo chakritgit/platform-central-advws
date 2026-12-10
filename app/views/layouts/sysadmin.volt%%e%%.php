@@ -1,4 +1,4 @@
-a:3:{i:0;s:10283:"<!DOCTYPE html>
+a:3:{i:0;s:10772:"<!DOCTYPE html>
 <html lang="<?= (empty($htmlLang) ? ('th') : ($htmlLang)) ?>" dir="<?= (empty($htmlDir) ? ('ltr') : ($htmlDir)) ?>">
 
 <head>
@@ -75,8 +75,8 @@ a:3:{i:0;s:10283:"<!DOCTYPE html>
             <div class="flex items-center justify-left h-20 px-4 border-b border-slate-200">
                 <img src="/img/logo.png" alt="<?= $config->appName ?>" class="h-10">
                 <div class="w-px h-6 bg-slate-200"></div>
-                <a href="/sysadmin" class="text-xl ml-2 font-bold text-slate-900 notosan">
-                    <p><?= $this->callMacro('t', ['sysadmin.nav.title']) ?></p>
+                <a href="/sysadmin" class="text-sm ml-2 font-bold text-slate-900 notosan">
+                    <p>Platform Central</p>
                 </a>
                 <div class="flex items-center gap-2">
                     <button id="sidebar-close" type="button" class="lg:hidden p-2 text-slate-500 hover:text-slate-700">
@@ -89,19 +89,25 @@ a:3:{i:0;s:10283:"<!DOCTYPE html>
                     <li>
                         <a href="/sysadmin" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-700 rounded-lg hover:bg-slate-100 notosan">
                             <i class="fas fa-gauge w-5 text-center text-slate-500"></i>
-                            <?= $this->callMacro('t', ['sysadmin.nav.dashboard']) ?>
+                            <?= $this->getDI()->get('locale')->t('sysadmin.nav.dashboard') ?>
                         </a>
                     </li>
                     <li>
                         <a href="/sysadmin/tenants" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-700 rounded-lg hover:bg-slate-100 notosan">
                             <i class="fas fa-sitemap w-5 text-center text-slate-500"></i>
-                            <?= $this->callMacro('t', ['sysadmin.nav.tenants']) ?>
+                            <?= $this->getDI()->get('locale')->t('sysadmin.nav.tenants') ?>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="/sysadmin/notification-test" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-700 rounded-lg hover:bg-slate-100 notosan">
+                            <i class="fas fa-bell w-5 text-center text-slate-500"></i>
+                            <?= $this->getDI()->get('locale')->t('sysadmin.nav.notification_test') ?>
                         </a>
                     </li>
                     <li>
                         <a href="/sysadmin/diagram" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-700 rounded-lg hover:bg-slate-100 notosan">
                             <i class="fas fa-diagram-project w-5 text-center text-slate-500"></i>
-                            <?= $this->callMacro('t', ['sysadmin.nav.diagram']) ?>
+                            <?= $this->getDI()->get('locale')->t('sysadmin.nav.diagram') ?>
                         </a>
                     </li>
                 </ul>
@@ -124,12 +130,12 @@ a:3:{i:0;s:10283:"<!DOCTYPE html>
                                 <input type="hidden" name="language_code" id="languageCodeInput" value="<?= (empty($activeLanguage) ? ('th') : ($activeLanguage)) ?>">
                                 <?php $activeLangCode = (empty($activeLanguage) ? ('th') : ($activeLanguage)); ?>
                                 <div class="inline-flex items-center gap-1 px-1.5 py-1 rounded-lg bg-slate-100 border border-slate-200">
-                                    <button type="button" aria-label="<?= $this->callMacro('t', ['layout.language.thai_default']) ?>"
+                                    <button type="button" aria-label="<?= $this->getDI()->get('locale')->t('layout.language.thai_default') ?>"
                                         onclick="document.getElementById('languageCodeInput').value='th';document.getElementById('languageSwitcherForm').submit()"
                                         class="px-2 py-0.5 rounded-md text-xs font-medium transition-colors notosan <?= ($activeLangCode == 'th' ? 'bg-blue-600 text-white' : 'text-slate-500 hover:bg-slate-200') ?>">
                                         ไทย
                                     </button>
-                                    <button type="button" aria-label="<?= $this->callMacro('t', ['layout.language.english']) ?>"
+                                    <button type="button" aria-label="<?= $this->getDI()->get('locale')->t('layout.language.english') ?>"
                                         onclick="document.getElementById('languageCodeInput').value='en';document.getElementById('languageSwitcherForm').submit()"
                                         class="px-2 py-0.5 rounded-md text-xs font-medium transition-colors <?= ($activeLangCode == 'en' ? 'bg-blue-600 text-white' : 'text-slate-500 hover:bg-slate-200') ?>">
                                         EN
@@ -143,7 +149,7 @@ a:3:{i:0;s:10283:"<!DOCTYPE html>
                     <div class="relative group">
                         <div class="flex items-center gap-2 focus:outline-none">
                             <div class="text-sm text-end cursor-pointer">
-                                <p class="font-semibold text-slate-900 notosan"><?= $this->callMacro('t', ['header.welcome', ['name' => $user->name]]) ?></p>
+                                <p class="font-semibold text-slate-900 notosan"><?= $this->getDI()->get('locale')->t('header.welcome', ['name' => $user->name]) ?></p>
                                 <div class="font-light text-slate-500"><?= $user->email ?></div>
                             </div>
                             <svg width="20px" height="20px" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -152,10 +158,10 @@ a:3:{i:0;s:10283:"<!DOCTYPE html>
                         </div>
                         <div class="absolute right-0 w-48 bg-white rounded-md shadow-lg py-1 z-10 hidden group-hover:block">
                             <a href="/change-password" class="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">
-                                <i class="fas fa-cog mr-2"></i> <?= $this->callMacro('t', ['header.change_password']) ?>
+                                <i class="fas fa-cog mr-2"></i> <?= $this->getDI()->get('locale')->t('header.change_password') ?>
                             </a>
                             <a href="/sysadmin/login/logout" class="block px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">
-                                <i class="fas fa-sign-out-alt mr-2"></i> <?= $this->callMacro('t', ['header.logout']) ?>
+                                <i class="fas fa-sign-out-alt mr-2"></i> <?= $this->getDI()->get('locale')->t('header.logout') ?>
                             </a>
                         </div>
                     </div>
@@ -165,13 +171,13 @@ a:3:{i:0;s:10283:"<!DOCTYPE html>
         </header>
 
             <main class="flex-1">
-                ";s:7:"content";N;i:1;s:7364:"
+                ";s:7:"content";N;i:1;s:8199:"
             </main>
 
             <footer class="bg-white border-t border-slate-200 mt-12">
             <div class="container mx-auto px-4 lg:px-8 py-6">
                 <div class="text-sm text-slate-500 text-center">
-                    &copy; <?= date('Y') ?> <?= $config->appName ?>. <?= $this->callMacro('t', ['footer.rights_reserved']) ?>
+                    &copy; <?= date('Y') ?> <?= $config->appName ?>. <?= $this->getDI()->get('locale')->t('footer.rights_reserved') ?>
                 </div>
             </div>
             </footer>
@@ -186,7 +192,7 @@ a:3:{i:0;s:10283:"<!DOCTYPE html>
         role="status" aria-live="polite">
         <div class="flex items-center gap-3 rounded-full border border-slate-200 bg-white/95 px-4 py-2.5 shadow-lg">
             <i class="fas fa-circle-notch fa-spin text-blue-600" aria-hidden="true"></i>
-            <span class="text-sm font-medium text-slate-700 notosan"><?= $this->callMacro('t', ['common.loading']) ?></span>
+            <span class="text-sm font-medium text-slate-700 notosan"><?= $this->getDI()->get('locale')->t('common.loading') ?></span>
         </div>
     </div>
 
@@ -251,6 +257,20 @@ a:3:{i:0;s:10283:"<!DOCTYPE html>
 
     <script>
         document.addEventListener('DOMContentLoaded', function () {
+            const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
+            document.querySelectorAll('#sidebar nav a[href]').forEach(function (link) {
+                const linkPath = (link.getAttribute('href') || '').replace(/\/+$/, '') || '/';
+                const active = linkPath === '/sysadmin' ? currentPath === '/sysadmin' : currentPath.startsWith(linkPath);
+                if (!active) return;
+                link.classList.remove('text-slate-700');
+                link.classList.add('bg-blue-50', 'text-blue-700', 'font-semibold');
+                const icon = link.querySelector('i');
+                if (icon) {
+                    icon.classList.remove('text-slate-500');
+                    icon.classList.add('text-blue-600');
+                }
+            });
+
             const toastContainer = document.getElementById('toast-container');
 
             function createToast(message, type = 'info') {

@@ -72,6 +72,10 @@ $di->setShared('zitadelProvisioningService', function () {
     return new ZitadelProvisioningService();
 });
 
+$di->setShared('notificationTestService', function () {
+    return new NotificationTestService();
+});
+
 
 // Register the application
 $console = new Console($di);

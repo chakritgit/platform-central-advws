@@ -578,14 +578,9 @@ class ZitadelProvisioningService extends Injectable
             } else {
                 $projectId = ZitadelManagementService::projectId($project);
                 $add('project', 'pass', "project '{$projectName}' exists ({$projectId})");
-                $disabledFlags = [];
-                foreach (['projectRoleAssertion', 'projectRoleCheck', 'hasProjectCheck'] as $flag) {
-                    if (empty($project[$flag])) {
-                        $disabledFlags[] = $flag;
-                    }
-                }
+                $disabledFlags = ZitadelManagementService::satelliteProjectFlagDrift($project);
                 if ($disabledFlags !== []) {
-                    $add('project_flags', 'fail', 'project flags disabled: ' . implode(', ', $disabledFlags));
+                    $add('project_flags', 'fail', 'project flags disabled: ' . implode(', ', $disabledFlags) . " — use the project-wide repair panel on this page or enable them in ZITADEL Console");
                 } else {
                     $add('project_flags', 'pass', 'project enforcement flags are enabled');
                 }
@@ -635,6 +630,49 @@ class ZitadelProvisioningService extends Injectable
             }
         } catch (\Throwable $e) {
             $add('satellite_check', 'fail', "satellite '{$row['system']}' diagnosis failed: {$e->getMessage()}");
+        }
+
+        return $out;
+    }
+
+    /**
+     * Project-wide satellite flag reconciliation for the sysadmin repair
+     * surface. Unlike ensureSatelliteProject this never creates a missing
+     * project: without roles/apps/grants, creation alone would not produce a
+     * usable satellite and the correct repair is the full provisioning flow.
+     *
+     * @return array{ok:bool,steps:string[],errors:string[],warnings:string[],updated:bool,flagDrift:string[]}
+     */
+    public function repairProjectFlagsForSystem(string $system): array
+    {
+        $out = ['ok' => true, 'steps' => [], 'errors' => [], 'warnings' => [], 'updated' => false, 'flagDrift' => []];
+        if (!TenantSystemLinks::isSatelliteSystem($system)) {
+            $out['ok'] = false;
+            $out['errors'][] = "system '{$system}' is not a satellite system";
+            return $out;
+        }
+
+        try {
+            $zitadel = $this->zitadel();
+            $projectName = $this->projectNameForSystem($system);
+            $project = $zitadel->findProjectByName($projectName);
+            if ($project === null) {
+                throw new \RuntimeException("zitadel project '{$projectName}' not found — run full satellite provisioning instead");
+            }
+
+            $flagDrift = ZitadelManagementService::satelliteProjectFlagDrift($project);
+            $out['flagDrift'] = $flagDrift;
+            if ($flagDrift === []) {
+                $out['steps'][] = "project '{$projectName}' enforcement flags already enabled";
+                return $out;
+            }
+
+            $zitadel->repairSatelliteProjectFlags(ZitadelManagementService::projectId($project), $project);
+            $out['updated'] = true;
+            $out['steps'][] = "project '{$projectName}' enforcement flags enabled: " . implode(', ', $flagDrift);
+        } catch (\Throwable $e) {
+            $out['ok'] = false;
+            $out['errors'][] = 'project flag repair failed: ' . $e->getMessage();
         }
 
         return $out;

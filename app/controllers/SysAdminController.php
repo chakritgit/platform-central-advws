@@ -136,6 +136,202 @@ class SysAdminController extends Controller
         $this->view->pick('sysadmin/diagram');
     }
 
+    public function notificationTestAction()
+    {
+        $this->renderNotificationTest($this->notificationTestDefaults());
+    }
+
+    public function notificationTestPublishAction()
+    {
+        $input = [
+            'central_tenant_id' => (int) $this->request->getPost('central_tenant_id', 'int', 0),
+            'target_system' => trim((string) $this->request->getPost('target_system', null, 'hr')),
+            'target_tenant_id' => trim((string) $this->request->getPost('target_tenant_id', null, '')),
+            'zitadel_sub' => trim((string) $this->request->getPost('zitadel_sub', null, '')),
+            'remote_user_id' => trim((string) $this->request->getPost('remote_user_id', null, '')),
+            'template_code' => trim((string) $this->request->getPost('template_code', null, 'test.simple')),
+            'category' => trim((string) $this->request->getPost('category', null, 'test')),
+            'external_ref_id' => trim((string) $this->request->getPost('external_ref_id', null, '')),
+            'vars_json' => trim((string) $this->request->getPost('vars_json', null, '')),
+            'idempotency_key' => trim((string) $this->request->getPost('idempotency_key', null, '')),
+        ];
+
+        [$envelope, $error] = $this->buildNotificationTestEnvelope($input);
+        if ($error !== null) {
+            $this->flashSession->error($error);
+            return $this->renderNotificationTest($input);
+        }
+
+        try {
+            $result = $this->di->get('notificationTestService')->publish($envelope, $this->config->rabbitmq);
+            $result['published_at'] = gmdate('c');
+            $result['idempotency_key'] = $envelope['idempotency_key'];
+            $result['recipient_sub'] = $envelope['recipients'][0]['zitadel_sub'];
+            $safeKey = str_replace("'", "''", (string) $envelope['idempotency_key']);
+            $safeSub = str_replace("'", "''", (string) $envelope['recipients'][0]['zitadel_sub']);
+            $result['verification_sql'] = "SELECT * FROM notification_tasks WHERE idempotency_key = '" . $safeKey . "';\n"
+                . "SELECT * FROM user_notifications WHERE zitadel_sub = '" . $safeSub . "' ORDER BY created_at DESC LIMIT 5;";
+            $this->flashSession->success($this->locale->t('sysadmin.notification_test.published'));
+            return $this->renderNotificationTest($input, $result);
+        } catch (Throwable $e) {
+            $this->flashSession->error($this->locale->t('sysadmin.notification_test.publish_failed') . ' ' . $e->getMessage());
+            return $this->renderNotificationTest($input, null, json_encode($envelope, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT), $e->getMessage());
+        }
+    }
+
+    private function renderNotificationTest(array $input, ?array $result = null, ?string $envelopeJson = null, ?string $publishError = null): void
+    {
+        $tenants = $this->db->fetchAll(
+            "SELECT id, public_id, name, slug FROM tenants ORDER BY name ASC",
+            DbEnum::FETCH_ASSOC
+        );
+        $links = $this->db->fetchAll(
+            "SELECT tenant_id, system, remote_public_id, remote_name FROM tenant_system_links ORDER BY tenant_id ASC, system ASC",
+            DbEnum::FETCH_ASSOC
+        );
+        $linkMap = [];
+        foreach ($links as $link) {
+            $linkMap[$link['tenant_id'] . ':' . $link['system']] = [
+                'tenant_id' => (int) $link['tenant_id'],
+                'system' => (string) $link['system'],
+                'remote_public_id' => (string) $link['remote_public_id'],
+                'remote_name' => (string) ($link['remote_name'] ?? ''),
+            ];
+        }
+
+        $this->view->setVar('title', $this->locale->t('sysadmin.notification_test.title'));
+        $this->view->setVar('tenants', $tenants);
+        $this->view->setVar('links', $links);
+        $this->view->setVar('linkMapJson', json_encode($linkMap, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT));
+        $jsI18n = [];
+        foreach ([
+            'defaultVars' => 'defaultvars', 'jsonObjectRequired' => 'jsonobjectrequired',
+            'validJson' => 'validjson', 'checkTenant' => 'checktenant', 'checkLink' => 'checklink',
+            'checkTargetTenant' => 'checktargettenant', 'checkSub' => 'checksub',
+            'checkRemoteUser' => 'checkremoteuser', 'checkTemplate' => 'checktemplate',
+            'checkVars' => 'checkvars', 'checkKey' => 'checkkey', 'contextEmpty' => 'contextempty',
+            'linkResolved' => 'linkresolved', 'linkMissing' => 'linkmissing',
+            'linkMissingHelp' => 'linkmissinghelp', 'contextTenant' => 'contexttenant',
+            'contextSystem' => 'contextsystem', 'autoResolved' => 'autoresolved',
+            'manualRequired' => 'manualrequired', 'manualOverride' => 'manualoverride',
+            'ready' => 'ready', 'notReady' => 'notready',
+            'copied' => 'copied', 'copyFailed' => 'copyfailed', 'validationErrors' => 'validationerrors',
+        ] as $jsKey => $translationKey) {
+            $jsI18n[$jsKey] = $this->locale->t('sysadmin.notification_test.js.' . $translationKey);
+        }
+        $this->view->setVar('jsI18nJson', json_encode($jsI18n, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT));
+        $this->view->setVar('input', $input);
+        $this->view->setVar('result', $result);
+        $this->view->setVar('envelopeJson', $envelopeJson);
+        $this->view->setVar('publishError', $publishError);
+        $this->view->setVar('systems', TenantSystemLinks::SATELLITE_SYSTEMS);
+        $this->view->pick('sysadmin/notification-test');
+    }
+
+    private function notificationTestDefaults(): array
+    {
+        return [
+            'central_tenant_id' => 0,
+            'target_system' => 'hr',
+            'target_tenant_id' => '',
+            'zitadel_sub' => '',
+            'remote_user_id' => '',
+            'template_code' => 'test.simple',
+            'category' => 'test',
+            'external_ref_id' => 'MANUAL-TEST',
+            'vars_json' => json_encode(['name' => 'Platform Central'], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT),
+            'idempotency_key' => 'manual-test:' . gmdate('Ymd-His') . ':' . bin2hex(random_bytes(4)),
+        ];
+    }
+
+    private function normalizeJsonInput(string $raw): string
+    {
+        $raw = preg_replace('/^\xEF\xBB\xBF/', '', trim($raw)) ?? trim($raw);
+        if (!str_contains($raw, '"') && str_contains($raw, '&quot;')) {
+            $raw = html_entity_decode($raw, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        }
+        return $raw;
+    }
+
+    private function buildNotificationTestEnvelope(array $input): array
+    {
+        if ($input['central_tenant_id'] <= 0) {
+            return [null, $this->locale->t('sysadmin.notification_test.err_tenant')];
+        }
+        $tenant = $this->db->fetchOne(
+            "SELECT id FROM tenants WHERE id = :id LIMIT 1",
+            DbEnum::FETCH_ASSOC,
+            ['id' => $input['central_tenant_id']]
+        );
+        if (!$tenant) {
+            return [null, $this->locale->t('sysadmin.notification_test.err_tenant')];
+        }
+
+        if (!in_array($input['target_system'], TenantSystemLinks::SATELLITE_SYSTEMS, true)) {
+            return [null, $this->locale->t('sysadmin.notification_test.err_system')];
+        }
+
+        if ($input['target_tenant_id'] === '') {
+            $link = $this->db->fetchOne(
+                "SELECT remote_public_id FROM tenant_system_links WHERE tenant_id = :tid AND system = :system LIMIT 1",
+                DbEnum::FETCH_ASSOC,
+                ['tid' => $input['central_tenant_id'], 'system' => $input['target_system']]
+            );
+            if ($link) {
+                $input['target_tenant_id'] = (string) $link['remote_public_id'];
+            }
+        }
+
+        foreach (['target_tenant_id', 'zitadel_sub', 'remote_user_id', 'template_code', 'idempotency_key'] as $field) {
+            if ((string) $input[$field] === '') {
+                return [null, $this->locale->t('sysadmin.notification_test.err_required') . ' ' . $field];
+            }
+        }
+
+        if (!preg_match('/^[A-Za-z0-9_.-]+$/', $input['template_code'])
+            || !preg_match('/^[A-Za-z0-9_.-]+$/', $input['category'])) {
+            return [null, $this->locale->t('sysadmin.notification_test.err_format')];
+        }
+
+        $vars = ['name' => 'Platform Central'];
+        if ($input['vars_json'] !== '') {
+            $rawVars = $this->normalizeJsonInput($input['vars_json']);
+            $decodedObject = json_decode($rawVars);
+            if (json_last_error() !== JSON_ERROR_NONE) {
+                return [null, $this->locale->t('sysadmin.notification_test.err_vars_detail', ['error' => json_last_error_msg()])];
+            }
+            if (!$decodedObject instanceof stdClass) {
+                return [null, $this->locale->t('sysadmin.notification_test.err_vars_object')];
+            }
+            $decoded = json_decode($rawVars, true);
+            if (!is_array($decoded)) {
+                return [null, $this->locale->t('sysadmin.notification_test.err_vars_detail', ['error' => json_last_error_msg()])];
+            }
+            $vars = $decoded;
+        }
+
+        $envelope = [
+            'idempotency_key' => $input['idempotency_key'],
+            'central_tenant_id' => $input['central_tenant_id'],
+            'source_system' => 'platform-central',
+            'target_system' => $input['target_system'],
+            'target_tenant_id' => (string) $input['target_tenant_id'],
+            'external_ref_id' => $input['external_ref_id'] !== '' ? $input['external_ref_id'] : 'MANUAL-TEST',
+            'category' => $input['category'],
+            'task_type' => 'ORDINARY',
+            'template_code' => $input['template_code'],
+            'vars' => $vars,
+            'ttl_seconds' => null,
+            'allow_reply' => false,
+            'recipients' => [[
+                'zitadel_sub' => $input['zitadel_sub'],
+                'remote_user_id' => $input['remote_user_id'],
+            ]],
+        ];
+
+        return [$envelope, null];
+    }
+
     // =========================================================
     // Tenant registry — screens
     // =========================================================
@@ -580,10 +776,22 @@ class SysAdminController extends Controller
         }
 
         $diagnosis = $this->di->get('zitadelProvisioningService')->diagnoseSyncRow($rowId);
+        $projectFlagsFailed = false;
+        foreach ($diagnosis['checks'] as $check) {
+            if (($check['key'] ?? '') === 'project_flags' && ($check['status'] ?? '') === 'fail') {
+                $projectFlagsFailed = true;
+                break;
+            }
+        }
         $this->view->setVar('title', $this->locale->t('sysadmin.sso_users.diagnosis_title'));
         $this->view->setVar('tenant', $tenant);
         $this->view->setVar('ssoRow', $row);
         $this->view->setVar('diagnosis', $diagnosis);
+        $this->view->setVar('projectFlagsFailed', $projectFlagsFailed);
+        $this->view->setVar('projectRepairConfirmJs', json_encode(
+            $this->locale->t('sysadmin.sso_users.project_repair_confirm', ['system' => (string) $row['system']]),
+            JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+        ));
         $this->view->pick('sysadmin/sso-user-diagnose');
     }
 
@@ -615,6 +823,41 @@ class SysAdminController extends Controller
 
         $result = $this->di->get('zitadelProvisioningService')->retrySyncRow($rowId);
         $this->flashProvisioningResult($result, 'sysadmin.flash.sso_user_synced');
+        return $this->response->redirect($diagnoseUrl);
+    }
+
+    /**
+     * Repair satellite project enforcement flags from the diagnosis page.
+     * This is deliberately separate from per-assignment repair because the
+     * project object is shared by every tenant org.
+     */
+    public function ssoUsersProjectRepairAction()
+    {
+        $id = (int) $this->dispatcher->getParam('id');
+        $rowId = (int) $this->dispatcher->getParam('row_id');
+        $diagnoseUrl = '/sysadmin/tenants/' . $id . '/sso-users/' . $rowId . '/diagnose';
+        $tenant = $this->fetchTenant($id);
+        if (!$tenant) {
+            $this->flashSession->error($this->locale->t('sysadmin.flash.tenant_not_found'));
+            return $this->response->redirect('/sysadmin/tenants');
+        }
+
+        $row = $this->db->fetchOne(
+            "SELECT id, system FROM tenant_sso_users WHERE id = :row_id AND tenant_id = :tenant_id LIMIT 1",
+            DbEnum::FETCH_ASSOC,
+            ['row_id' => $rowId, 'tenant_id' => $id]
+        );
+        if (!$row) {
+            $this->flashSession->error($this->locale->t('sysadmin.flash.sso_user_not_found'));
+            return $this->response->redirect('/sysadmin/tenants/edit/' . $id);
+        }
+
+        $result = $this->di->get('zitadelProvisioningService')->repairProjectFlagsForSystem((string) $row['system']);
+        if (($result['ok'] ?? false) && !($result['updated'] ?? false)) {
+            $this->flashSession->success($this->locale->t('sysadmin.flash.sso_project_flags_already_ok'));
+        } else {
+            $this->flashProvisioningResult($result, 'sysadmin.flash.sso_project_flags_repaired');
+        }
         return $this->response->redirect($diagnoseUrl);
     }
 
