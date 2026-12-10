@@ -449,6 +449,10 @@ $di->setShared('zitadelProvisioningService', function () {
     return new ZitadelProvisioningService();
 });
 
+$di->setShared('notificationTestService', function () {
+    return new NotificationTestService();
+});
+
 if (!function_exists('format_minutes')) {
     function format_minutes($totalMinutes)
     {

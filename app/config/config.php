@@ -80,6 +80,14 @@ return new \Phalcon\Config\Config([
         ],
     ],
 
+    'rabbitmq' => [
+        'host'     => getenv('RABBITMQ_HOST') ?: 'localhost',
+        'port'     => (int) (getenv('RABBITMQ_PORT') ?: 5672),
+        'username' => getenv('RABBITMQ_USERNAME') ?: (getenv('RABBITMQ_USER') ?: 'guest'),
+        'password' => getenv('RABBITMQ_PASSWORD') ?: 'guest',
+        'vhost'    => getenv('RABBITMQ_VHOST') ?: '/',
+    ],
+
     // Keycloak SSO (Phase 2/3 — OIDC login via realm `advws`)
     'keycloak' => [
         'enabled'       => filter_var(getenv('KEYCLOAK_ENABLED') ?: 'false', FILTER_VALIDATE_BOOLEAN),

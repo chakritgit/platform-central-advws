@@ -210,6 +210,14 @@ $router->addGet('/sysadmin/diagram', [
     'controller' => 'sys-admin',
     'action' => 'diagram'
 ]);
+$router->addGet('/sysadmin/notification-test', [
+    'controller' => 'sys-admin',
+    'action' => 'notificationTest'
+]);
+$router->addPost('/sysadmin/notification-test/publish', [
+    'controller' => 'sys-admin',
+    'action' => 'notificationTestPublish'
+]);
 $router->addPost('/sysadmin/tenants/{id:[0-9]+}/links/store', [
     'controller' => 'sys-admin',
     'action' => 'linksStore'
@@ -243,6 +251,10 @@ $router->addGet('/sysadmin/tenants/{id:[0-9]+}/sso-users/{row_id:[0-9]+}/diagnos
 $router->addPost('/sysadmin/tenants/{id:[0-9]+}/sso-users/{row_id:[0-9]+}/repair', [
     'controller' => 'sys-admin',
     'action' => 'ssoUsersRepair'
+]);
+$router->addPost('/sysadmin/tenants/{id:[0-9]+}/sso-users/{row_id:[0-9]+}/repair-project-flags', [
+    'controller' => 'sys-admin',
+    'action' => 'ssoUsersProjectRepair'
 ]);
 $router->addPost('/sysadmin/tenants/{id:[0-9]+}/sso-users/delete', [
     'controller' => 'sys-admin',

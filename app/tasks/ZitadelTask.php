@@ -60,7 +60,7 @@ class ZitadelTask extends Task
         echo "  ensureOrg <name>                             find-or-create org\n";
         echo "  grantProject <project> <orgId> <roles,csv>   grant project to org\n";
         echo "  ensureProject <name>                          find-or-create resource/internal project\n";
-        echo "  ensureSatelliteProject <name>                 find-or-create satellite project (enforcement flags ON)\n";
+        echo "  ensureSatelliteProject <name>                 find-or-create/reconcile satellite project (enforcement flags ON)\n";
         echo "  projectInfo <project>                         inspect a project by id or exact name\n";
         echo "  renameProject <project> <newName>             rename a project, preserving its id/settings\n";
         echo "  ensureNotificationApp <project> <name> <redirectUri> <postLogoutUri>\n";
@@ -165,7 +165,8 @@ class ZitadelTask extends Task
     /**
      * Find-or-create a customer-facing satellite project with the doc 02 §2.1
      * enforcement flags (role assertion, authorized-users-only, granted-orgs-
-     * only). Use this — never ensureProject — for satellite projects.
+     * only). Existing projects are reconciled upward to the same contract.
+     * Use this — never ensureProject — for satellite projects.
      */
     public function ensureSatelliteProjectAction(): void
     {
@@ -176,7 +177,10 @@ class ZitadelTask extends Task
         $result = $service->ensureSatelliteProject($name);
         $this->printDryRunLog($service);
 
-        echo 'RESULT project_id=' . $result['id'] . ' created=' . $this->bool($result['created']) . "\n";
+        echo 'RESULT project_id=' . $result['id'] . ' created=' . $this->bool($result['created']) . ' updated=' . $this->bool((bool) ($result['updated'] ?? false)) . "\n";
+        if (($result['flagDrift'] ?? []) !== []) {
+            echo 'RESULT project_flags_reconciled=' . implode(',', $result['flagDrift']) . "\n";
+        }
         if ($result['created'] && !isset($this->flags()['dry-run'])) {
             echo "NOTE verify in Console that role assertion, authorized-users-only, and granted-orgs-only checks are ON.\n";
         }
@@ -335,6 +339,9 @@ class ZitadelTask extends Task
         $project = $service->ensureSatelliteProject($system);
         $projectId = (string) $project['id'];
         echo "project '{$system}' id: {$projectId} created=" . $this->bool((bool) $project['created']) . "\n";
+        if (($project['flagDrift'] ?? []) !== []) {
+            echo '  enforcement flags reconciled: ' . implode(',', $project['flagDrift']) . "\n";
+        }
 
         // 2. coarse role set (doc 02 §2.2)
         $roles = $service->ensureProjectRoles($projectId, ['super-admin', 'admin', 'member']);

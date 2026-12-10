@@ -11,6 +11,8 @@ declare(strict_types=1);
  */
 class ZitadelManagementService
 {
+    private const SATELLITE_PROJECT_FLAGS = ['projectRoleAssertion', 'projectRoleCheck', 'hasProjectCheck'];
+
     private string $domain;
     private string $servicePat;
     private string $projectOwnerOrgId;
@@ -311,15 +313,35 @@ class ZitadelManagementService
 
     public function renameProject(string $id, string $newName, array $project): array
     {
-        $boolField = static function (string $camel, string $snake) use ($project): bool {
-            $value = $project[$camel] ?? $project[$snake] ?? false;
-            if (is_bool($value)) {
-                return $value;
+        return $this->updateProject($id, $newName, $project);
+    }
+
+    /**
+     * Enable the satellite enforcement flags on an existing project. The v1
+     * update endpoint rewrites the project, so the current name, private
+     * labeling setting, and non-targeted flags are read back into the PUT body.
+     */
+    public function repairSatelliteProjectFlags(string $id, array $project): array
+    {
+        return $this->updateProject($id, (string) ($project['name'] ?? ''), $project, array_fill_keys(self::SATELLITE_PROJECT_FLAGS, true));
+    }
+
+    /**
+     * Full-project update shared by rename and flag reconciliation. Boolean
+     * response fields may arrive camelCase or snake_case depending on the
+     * gateway version; normalized overrides win over the read-back values.
+     */
+    private function updateProject(string $id, string $newName, array $project, array $flagOverrides = []): array
+    {
+        if ($newName === '') {
+            throw new ZitadelApiException('refusing to update a project without a name — response shape drift', null, 'PROJECT_SHAPE_DRIFT');
+        }
+
+        $boolField = static function (string $flag) use ($project, $flagOverrides): bool {
+            if (array_key_exists($flag, $flagOverrides)) {
+                return (bool) $flagOverrides[$flag];
             }
-            if (is_int($value)) {
-                return $value !== 0;
-            }
-            return filter_var($value, FILTER_VALIDATE_BOOLEAN);
+            return self::projectFlagEnabled($project, $flag);
         };
         $privateLabeling = $project['privateLabelingSetting'] ?? $project['private_labeling_setting'] ?? 'PRIVATE_LABELING_SETTING_UNSPECIFIED';
         $privateLabeling = $this->normalizedEnumValue($privateLabeling, [
@@ -330,9 +352,9 @@ class ZitadelManagementService
 
         return $this->request('PUT', '/management/v1/projects/' . rawurlencode($id), [
             'name' => $newName,
-            'projectRoleAssertion' => $boolField('projectRoleAssertion', 'project_role_assertion'),
-            'projectRoleCheck' => $boolField('projectRoleCheck', 'project_role_check'),
-            'hasProjectCheck' => $boolField('hasProjectCheck', 'has_project_check'),
+            'projectRoleAssertion' => $boolField('projectRoleAssertion'),
+            'projectRoleCheck' => $boolField('projectRoleCheck'),
+            'hasProjectCheck' => $boolField('hasProjectCheck'),
             'privateLabelingSetting' => $privateLabeling !== '' ? $privateLabeling : 'PRIVATE_LABELING_SETTING_UNSPECIFIED',
         ], true, true);
     }
@@ -362,18 +384,28 @@ class ZitadelManagementService
 
     /**
      * Find-or-create a customer-facing satellite project with the doc 02
-     * §2.1 enforcement flags. Idempotent on the project NAME; note it does
-     * not reconcile flags on a pre-existing project — verify those in
-     * Console or extend with a drift check when satellite project automation
-     * becomes a Stage 3 reality.
+     * §2.1 enforcement flags. Existing projects are reconciled upward only:
+     * missing enforcement flags are enabled, never disabled.
      */
     public function ensureSatelliteProject(string $name): array
     {
         $existing = $this->findProjectByName($name);
         if ($existing !== null) {
+            $projectId = self::projectId($existing);
+            $flagDrift = self::satelliteProjectFlagDrift($existing);
+            $updated = false;
+            if ($flagDrift !== []) {
+                $this->repairSatelliteProjectFlags($projectId, $existing);
+                foreach ($flagDrift as $flag) {
+                    $existing[$flag] = true;
+                }
+                $updated = true;
+            }
             return [
-                'id' => self::projectId($existing),
+                'id' => $projectId,
                 'created' => false,
+                'updated' => $updated,
+                'flagDrift' => $flagDrift,
                 'project' => $existing,
             ];
         }
@@ -382,6 +414,8 @@ class ZitadelManagementService
         return [
             'id' => self::projectId($created),
             'created' => true,
+            'updated' => false,
+            'flagDrift' => [],
             'project' => $created,
         ];
     }
@@ -1071,6 +1105,33 @@ class ZitadelManagementService
     public static function projectId(array $project): string
     {
         return self::firstString($project, ['id', 'projectId']);
+    }
+
+    public static function projectFlagEnabled(array $project, string $flag): bool
+    {
+        $snake = strtolower((string) preg_replace('/([a-z])([A-Z])/', '$1_$2', $flag));
+        $value = $project[$flag] ?? $project[$snake] ?? false;
+        if (is_bool($value)) {
+            return $value;
+        }
+        if (is_int($value)) {
+            return $value !== 0;
+        }
+        return filter_var($value, FILTER_VALIDATE_BOOLEAN);
+    }
+
+    /**
+     * @return string[] camelCase flag names missing from the satellite contract
+     */
+    public static function satelliteProjectFlagDrift(array $project): array
+    {
+        $drift = [];
+        foreach (self::SATELLITE_PROJECT_FLAGS as $flag) {
+            if (!self::projectFlagEnabled($project, $flag)) {
+                $drift[] = $flag;
+            }
+        }
+        return $drift;
     }
 
     public static function projectGrantId(array $grant): string

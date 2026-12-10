@@ -75,8 +75,8 @@
             <div class="flex items-center justify-left h-20 px-4 border-b border-slate-200">
                 <img src="/img/logo.png" alt="{{ config.appName }}" class="h-10">
                 <div class="w-px h-6 bg-slate-200"></div>
-                <a href="/sysadmin" class="text-xl ml-2 font-bold text-slate-900 notosan">
-                    <p>{{ t('sysadmin.nav.title') }}</p>
+                <a href="/sysadmin" class="text-sm ml-2 font-bold text-slate-900 notosan">
+                    <p>Platform Central</p>
                 </a>
                 <div class="flex items-center gap-2">
                     <button id="sidebar-close" type="button" class="lg:hidden p-2 text-slate-500 hover:text-slate-700">
@@ -96,6 +96,12 @@
                         <a href="/sysadmin/tenants" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-700 rounded-lg hover:bg-slate-100 notosan">
                             <i class="fas fa-sitemap w-5 text-center text-slate-500"></i>
                             {{ t('sysadmin.nav.tenants') }}
+                        </a>
+                    </li>
+                    <li>
+                        <a href="/sysadmin/notification-test" class="flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-700 rounded-lg hover:bg-slate-100 notosan">
+                            <i class="fas fa-bell w-5 text-center text-slate-500"></i>
+                            {{ t('sysadmin.nav.notification_test') }}
                         </a>
                     </li>
                     <li>
@@ -251,6 +257,20 @@
 
     <script>
         document.addEventListener('DOMContentLoaded', function () {
+            const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
+            document.querySelectorAll('#sidebar nav a[href]').forEach(function (link) {
+                const linkPath = (link.getAttribute('href') || '').replace(/\/+$/, '') || '/';
+                const active = linkPath === '/sysadmin' ? currentPath === '/sysadmin' : currentPath.startsWith(linkPath);
+                if (!active) return;
+                link.classList.remove('text-slate-700');
+                link.classList.add('bg-blue-50', 'text-blue-700', 'font-semibold');
+                const icon = link.querySelector('i');
+                if (icon) {
+                    icon.classList.remove('text-slate-500');
+                    icon.classList.add('text-blue-600');
+                }
+            });
+
             const toastContainer = document.getElementById('toast-container');
 
             function createToast(message, type = 'info') {

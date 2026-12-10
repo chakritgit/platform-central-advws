@@ -68,6 +68,30 @@
         </div>
         {% endif %}
 
+        {% if projectFlagsFailed %}
+        <div class="mb-6 rounded-2xl border border-red-200 bg-white shadow-sm overflow-hidden">
+            <div class="px-5 sm:px-6 py-5 flex flex-col md:flex-row md:items-start md:justify-between gap-4">
+                <div class="flex items-start gap-3 min-w-0">
+                    <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-600">
+                        <i class="fas fa-flag"></i>
+                    </div>
+                    <div class="min-w-0">
+                        <h2 class="text-base font-semibold text-slate-900 notosan">{{ t('sysadmin.sso_users.project_repair_title') }}</h2>
+                        <p class="mt-1 text-sm text-slate-600">{{ t('sysadmin.sso_users.project_repair_body', ['system': ssoRow['system']]) }}</p>
+                        <p class="mt-2 text-sm font-medium text-red-700">{{ t('sysadmin.sso_users.project_repair_warning') }}</p>
+                    </div>
+                </div>
+                <form method="POST" action="/sysadmin/tenants/{{ tenant['id']|escape }}/sso-users/{{ ssoRow['id']|escape }}/repair-project-flags" class="shrink-0"
+                    onsubmit="return confirm(<?= $projectRepairConfirmJs ?>);">
+                    <button type="submit"
+                        class="inline-flex items-center gap-2 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors font-medium text-sm shadow-sm">
+                        <i class="fas fa-screwdriver-wrench"></i> {{ t('sysadmin.sso_users.project_repair_button') }}
+                    </button>
+                </form>
+            </div>
+        </div>
+        {% endif %}
+
         <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
             <div class="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-center gap-3">
                 <div class="flex h-9 w-9 items-center justify-center rounded-lg bg-sky-50 text-sky-600">
