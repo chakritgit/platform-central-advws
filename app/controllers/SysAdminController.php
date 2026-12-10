@@ -172,6 +172,7 @@ class SysAdminController extends Controller
             $result['verification_sql'] = "SELECT * FROM notification_tasks WHERE idempotency_key = '" . $safeKey . "';\n"
                 . "SELECT * FROM user_notifications WHERE zitadel_sub = '" . $safeSub . "' ORDER BY created_at DESC LIMIT 5;";
             $this->flashSession->success($this->locale->t('sysadmin.notification_test.published'));
+            $input['idempotency_key'] = 'manual-test:' . gmdate('Ymd-His') . ':' . bin2hex(random_bytes(4));
             return $this->renderNotificationTest($input, $result);
         } catch (Throwable $e) {
             $this->flashSession->error($this->locale->t('sysadmin.notification_test.publish_failed') . ' ' . $e->getMessage());
