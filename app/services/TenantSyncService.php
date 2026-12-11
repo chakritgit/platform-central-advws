@@ -46,6 +46,16 @@ class TenantSyncService extends Injectable
             KEY `idx_zitadel_org` (`zitadel_org_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
 
+    private const CENTRAL_TENANT_MAP_TABLE_DDL =
+        "CREATE TABLE IF NOT EXISTS `tenant_central_map` (
+            `satellite_tenant_public_id` varchar(64) NOT NULL,
+            `central_tenant_id` int(11) NOT NULL,
+            `central_tenant_public_id` varchar(64) DEFAULT NULL,
+            `synced_at` datetime DEFAULT NULL,
+            PRIMARY KEY (`satellite_tenant_public_id`),
+            KEY `idx_central_tenant_id` (`central_tenant_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
+
     private const COLUMN_MAP = [
         'adc'         => ['key' => 'public_id', 'cols' => ['public_id', 'name', 'slug', 'status', 'plan', 'billing_email']],
         'adapter-crm' => ['key' => 'public_id', 'cols' => ['public_id', 'name', 'slug', 'status', 'plan', 'billing_email']],
@@ -63,6 +73,8 @@ class TenantSyncService extends Injectable
     private array $peerTableEnsured = [];
 
     private array $zitadelOrgTableEnsured = [];
+
+    private array $centralTenantMapTableEnsured = [];
 
     /**
      * Upsert the tenant row in the satellite database for one link and
@@ -115,6 +127,8 @@ class TenantSyncService extends Injectable
                 $phs = ':' . implode(', :', array_keys($data));
                 $db->execute("INSERT INTO `tenants` ({$cols}) VALUES ({$phs})", $data);
             }
+
+            $this->upsertCentralTenantMapRow($system, $tenant, $remoteId);
 
             $this->db->execute(
                 "UPDATE tenant_system_links SET sync_status = :status, remote_updated_at = NOW(), " .
@@ -344,6 +358,104 @@ class TenantSyncService extends Injectable
     }
 
     /**
+     * Rebuild the satellite-local map from each satellite tenant public ID to
+     * the central integer tenant ID required by Central Notification Hub
+     * publishing envelopes.
+     *
+     * @return string[] error messages, empty on full success
+     */
+    public function syncCentralTenantMapDirectories(): array
+    {
+        $satelliteSystems = TenantSystemLinks::SATELLITE_SYSTEMS;
+        $systemPlaceholders = [];
+        $bind = ['unlinked' => TenantSystemLinks::SYNC_UNLINKED];
+        foreach (array_values($satelliteSystems) as $index => $system) {
+            $systemPlaceholders[] = ':system_' . $index;
+            $bind['system_' . $index] = $system;
+        }
+        $placeholders = implode(',', $systemPlaceholders);
+
+        $rows = $this->db->fetchAll(
+            "SELECT s.system AS satellite_system, s.remote_public_id AS satellite_tenant_public_id, " .
+            "t.id AS central_tenant_id, t.public_id AS central_tenant_public_id " .
+            "FROM tenant_system_links s " .
+            "JOIN tenants t ON t.id = s.tenant_id " .
+            "WHERE s.sync_status != :unlinked " .
+            "AND s.system IN ({$placeholders}) " .
+            "ORDER BY s.system, s.remote_public_id",
+            DbEnum::FETCH_ASSOC,
+            $bind
+        );
+
+        $rowsBySystem = [];
+        foreach ($rows as $row) {
+            $rowsBySystem[(string) $row['satellite_system']][] = $row;
+        }
+
+        $errors = [];
+        foreach (self::COLUMN_MAP as $system => $_map) {
+            try {
+                $db = $this->centralTenantMapDb($system);
+                if ($db === null) {
+                    continue;
+                }
+
+                $db->begin();
+                try {
+                    $db->execute("DELETE FROM `tenant_central_map`");
+                    foreach ($rowsBySystem[$system] ?? [] as $row) {
+                        $db->execute(
+                            "INSERT INTO `tenant_central_map` " .
+                            "(`satellite_tenant_public_id`, `central_tenant_id`, `central_tenant_public_id`, `synced_at`) " .
+                            "VALUES (:satellite_id, :central_id, :central_public_id, NOW())",
+                            [
+                                'satellite_id' => (string) $row['satellite_tenant_public_id'],
+                                'central_id' => (int) $row['central_tenant_id'],
+                                'central_public_id' => (string) $row['central_tenant_public_id'],
+                            ]
+                        );
+                    }
+                    $db->commit();
+                } catch (\Throwable $e) {
+                    $db->rollback();
+                    throw $e;
+                }
+            } catch (\Throwable $e) {
+                $errors[] = "{$system}: {$e->getMessage()}";
+            }
+        }
+
+        return $errors;
+    }
+
+    /**
+     * Keep the central tenant map current for the single link being synced;
+     * full reconciliation handles removals and drift repair.
+     */
+    private function upsertCentralTenantMapRow(string $system, array $tenant, string $remoteId): void
+    {
+        $db = $this->centralTenantMapDb($system);
+        if ($db === null) {
+            return;
+        }
+
+        $db->execute(
+            "INSERT INTO `tenant_central_map` " .
+            "(`satellite_tenant_public_id`, `central_tenant_id`, `central_tenant_public_id`, `synced_at`) " .
+            "VALUES (:satellite_id, :central_id, :central_public_id, NOW()) " .
+            "ON DUPLICATE KEY UPDATE " .
+            "`central_tenant_id` = VALUES(`central_tenant_id`), " .
+            "`central_tenant_public_id` = VALUES(`central_tenant_public_id`), " .
+            "`synced_at` = NOW()",
+            [
+                'satellite_id' => $remoteId,
+                'central_id' => (int) $tenant['id'],
+                'central_public_id' => (string) $tenant['public_id'],
+            ]
+        );
+    }
+
+    /**
      * Remove a tenant's rows from every satellite's peer directory — used
      * when the tenant itself is deleted (no link set remains to rebuild).
      *
@@ -413,6 +525,10 @@ class TenantSyncService extends Injectable
 
         foreach ($this->syncZitadelOrgDirectories() as $err) {
             $out['errors'][] = "zitadel orgs: {$err}";
+        }
+
+        foreach ($this->syncCentralTenantMapDirectories() as $err) {
+            $out['errors'][] = "central tenant map: {$err}";
         }
 
         foreach (self::COLUMN_MAP as $system => $map) {
@@ -498,6 +614,26 @@ class TenantSyncService extends Injectable
                 $db->execute(self::ZITADEL_ORG_TABLE_DDL);
             }
             $this->zitadelOrgTableEnsured[$system] = true;
+        }
+        return $db;
+    }
+
+    private function centralTenantMapDb(string $system): ?\Phalcon\Db\Adapter\Pdo\Mysql
+    {
+        $dbName = $this->remoteDbName($system);
+        if ($dbName === '') {
+            return null;
+        }
+        $db = $this->remoteDb($system, $dbName);
+        if (!isset($this->centralTenantMapTableEnsured[$system])) {
+            $exists = $db->fetchOne(
+                "SHOW TABLES LIKE 'tenant_central_map'",
+                DbEnum::FETCH_NUM
+            );
+            if (!$exists) {
+                $db->execute(self::CENTRAL_TENANT_MAP_TABLE_DDL);
+            }
+            $this->centralTenantMapTableEnsured[$system] = true;
         }
         return $db;
     }

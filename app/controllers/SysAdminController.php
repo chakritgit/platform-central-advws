@@ -634,6 +634,10 @@ class SysAdminController extends Controller
         if ($zitadelOrgErrors !== []) {
             $this->flashSession->error($this->locale->t('sysadmin.flash.zitadel_org_sync_failed', ['error' => implode('; ', $zitadelOrgErrors)]));
         }
+        $centralTenantMapErrors = $this->di->get('tenantSyncService')->syncCentralTenantMapDirectories();
+        if ($centralTenantMapErrors !== []) {
+            $this->flashSession->error($this->locale->t('sysadmin.flash.central_tenant_map_sync_failed', ['error' => implode('; ', $centralTenantMapErrors)]));
+        }
 
         $this->flashSession->success($this->locale->t('sysadmin.flash.tenant_deleted'));
         return $this->response->redirect('/sysadmin/tenants');
@@ -678,6 +682,12 @@ class SysAdminController extends Controller
         $zitadelOrgErrors = $this->di->get('tenantSyncService')->syncZitadelOrgDirectories();
         if ($zitadelOrgErrors !== []) {
             $this->flashSession->error($this->locale->t('sysadmin.flash.zitadel_org_sync_failed', ['error' => implode('; ', $zitadelOrgErrors)]));
+        }
+        if (TenantSystemLinks::isSatelliteSystem($system)) {
+            $centralTenantMapErrors = $this->di->get('tenantSyncService')->syncCentralTenantMapDirectories();
+            if ($centralTenantMapErrors !== []) {
+                $this->flashSession->error($this->locale->t('sysadmin.flash.central_tenant_map_sync_failed', ['error' => implode('; ', $centralTenantMapErrors)]));
+            }
         }
 
         // Satellite membership changed — reconcile zitadel project grants so
@@ -1008,6 +1018,12 @@ class SysAdminController extends Controller
         $zitadelOrgErrors = $this->di->get('tenantSyncService')->syncZitadelOrgDirectories();
         if ($zitadelOrgErrors !== []) {
             $this->flashSession->error($this->locale->t('sysadmin.flash.zitadel_org_sync_failed', ['error' => implode('; ', $zitadelOrgErrors)]));
+        }
+        if ($link && TenantSystemLinks::isSatelliteSystem((string) $link['system'])) {
+            $centralTenantMapErrors = $this->di->get('tenantSyncService')->syncCentralTenantMapDirectories();
+            if ($centralTenantMapErrors !== []) {
+                $this->flashSession->error($this->locale->t('sysadmin.flash.central_tenant_map_sync_failed', ['error' => implode('; ', $centralTenantMapErrors)]));
+            }
         }
 
         $this->flashSession->success($this->locale->t('sysadmin.flash.link_deleted'));
@@ -1406,6 +1422,7 @@ class SysAdminController extends Controller
 
         $this->di->get('tenantSyncService')->purgePeerDirectory((string) $tenant['public_id']);
         $this->di->get('tenantSyncService')->syncZitadelOrgDirectories();
+        $this->di->get('tenantSyncService')->syncCentralTenantMapDirectories();
 
         return $this->jsonResponse(true, $this->locale->t('sysadmin.flash.tenant_deleted'));
     }
