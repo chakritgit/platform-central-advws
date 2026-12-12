@@ -1,6 +1,6 @@
 # Bulk ZITADEL User Provisioning — Implementation Plan
 
-Date: 2026-12-12. Status: design approved, implementation pending.
+Date: 2026-12-12. Status: implemented in 50de6c5; dry-run verification pending.
 
 ## Goal
 
