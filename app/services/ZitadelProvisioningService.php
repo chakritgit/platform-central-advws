@@ -478,6 +478,112 @@ class ZitadelProvisioningService extends Injectable
     }
 
     /**
+     * Send the ZITADEL invite (initialization) mail to mirrored SSO users who
+     * were silently provisioned — every tenant_sso_users row with
+     * invited_at IS NULL and sync_status = synced. Sets invited_at on success
+     * so re-runs are naturally idempotent and the wave can be resumed after
+     * partial failure. Companion step of bulkProvisionCrmUsers.
+     *
+     * @return array{ok:bool,steps:string[],errors:string[],warnings:string[],sent:int,failed:array}
+     */
+    public function invitePending(?int $onlyTenantId, ?string $onlySystem, bool $dryRun): array
+    {
+        $out = ['ok' => true, 'steps' => [], 'errors' => [], 'warnings' => [], 'sent' => 0, 'failed' => []];
+
+        $where = "invited_at IS NULL AND sync_status = :synced AND zitadel_user_id IS NOT NULL AND zitadel_user_id != ''";
+        $bind = ['synced' => TenantSsoUsers::SYNC_SYNCED];
+        if ($onlyTenantId !== null) {
+            $where .= ' AND tenant_id = :tid';
+            $bind['tid'] = $onlyTenantId;
+        }
+        if ($onlySystem !== null) {
+            $where .= ' AND system = :system';
+            $bind['system'] = $onlySystem;
+        }
+        $rows = $this->db->fetchAll(
+            "SELECT id, tenant_id, email, system, zitadel_user_id FROM tenant_sso_users WHERE {$where} ORDER BY tenant_id, id",
+            DbEnum::FETCH_ASSOC,
+            $bind
+        );
+        if ($rows === []) {
+            $out['steps'][] = 'no pending invites — nothing to do';
+            return $out;
+        }
+
+        $zitadel = $this->zitadel($dryRun);
+        foreach ($rows as $row) {
+            $email = (string) $row['email'];
+            try {
+                $zitadel->sendUserInvite((string) $row['zitadel_user_id']);
+                if (!$dryRun) {
+                    $this->db->execute(
+                        'UPDATE tenant_sso_users SET invited_at = :ts WHERE id = :id',
+                        ['ts' => gmdate('Y-m-d H:i:s'), 'id' => (int) $row['id']]
+                    );
+                }
+                $out['sent']++;
+                $out['steps'][] = "invited {$email} (tenant {$row['tenant_id']}, {$row['system']})";
+            } catch (\Throwable $e) {
+                $out['ok'] = false;
+                $out['failed'][] = "{$email} (tenant {$row['tenant_id']}): {$e->getMessage()}";
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Send (or resend) the ZITADEL invite for one mirrored SSO user — the
+     * per-row equivalent of invitePending, used by the tenant UI. Sends once
+     * per distinct zitadel_user_id across the user's synced assignment rows
+     * (an invite is per ZITADEL user, not per system assignment) and stamps
+     * invited_at on all of them.
+     *
+     * @return array{ok:bool,steps:string[],errors:string[],warnings:string[]}
+     */
+    public function inviteMirrorUser(int $tenantId, string $email, bool $dryRun = false): array
+    {
+        $out = ['ok' => true, 'steps' => [], 'errors' => [], 'warnings' => []];
+
+        $rows = $this->db->fetchAll(
+            "SELECT id, zitadel_user_id, system FROM tenant_sso_users
+             WHERE tenant_id = :tid AND email = :email AND sync_status = :synced
+               AND zitadel_user_id IS NOT NULL AND zitadel_user_id != ''",
+            DbEnum::FETCH_ASSOC,
+            ['tid' => $tenantId, 'email' => $email, 'synced' => TenantSsoUsers::SYNC_SYNCED]
+        );
+        if ($rows === []) {
+            $out['ok'] = false;
+            $out['errors'][] = "no synced SSO assignment found for {$email} in tenant {$tenantId}";
+            return $out;
+        }
+
+        $zitadel = $this->zitadel($dryRun);
+        $sentUserIds = [];
+        try {
+            foreach ($rows as $row) {
+                $userId = (string) $row['zitadel_user_id'];
+                if (!isset($sentUserIds[$userId])) {
+                    $zitadel->sendUserInvite($userId);
+                    $sentUserIds[$userId] = true;
+                }
+            }
+            if (!$dryRun) {
+                $this->db->execute(
+                    "UPDATE tenant_sso_users SET invited_at = :ts WHERE tenant_id = :tid AND email = :email",
+                    ['ts' => gmdate('Y-m-d H:i:s'), 'tid' => $tenantId, 'email' => $email]
+                );
+            }
+            $out['steps'][] = "invite sent for {$email} (" . count($sentUserIds) . ' zitadel user)';
+        } catch (\Throwable $e) {
+            $out['ok'] = false;
+            $out['errors'][] = "invite failed for {$email}: {$e->getMessage()}";
+        }
+
+        return $out;
+    }
+
+    /**
      * Retry convergence for one mirror row — re-runs the full per-system
      * ensure chain (grant + push), not just the satellite write, so rows that
      * failed at the ZITADEL step also converge.

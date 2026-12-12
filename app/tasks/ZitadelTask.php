@@ -79,6 +79,7 @@ class ZitadelTask extends Task
         echo "  ssoUsers <tenantId>                          list mirrored SSO assignments\n";
         echo "  retrySsoUser <rowId>                         re-run convergence for one mirror row\n";
         echo "  bulkProvisionCrmUsers [--tenant=N] [--limit=N]  silent bulk migration of CRM password users\n";
+        echo "  invitePending [--tenant=N] [--system=crm]    send ZITADEL invites to silently-provisioned users\n";
         echo "  provisionFixture <file.json>                 composite Stage 2 fixture setup\n";
         echo "  verifyFixture <file.json>                    automated matrix checks (PASS/FAIL)\n";
         echo "Flags: --dry-run  --yes  --password=…  --name=…\n";
@@ -1092,6 +1093,33 @@ class ZitadelTask extends Task
         echo 'RESULT bulk_ok=' . $this->bool($result['ok']) . "\n";
         echo "RESULT totals candidates={$totals['candidates']} provisioned={$totals['provisioned']}"
             . " dupe_emails={$totals['dupe_emails']} failed={$totals['failed']}\n";
+        if (!$result['ok']) {
+            exit(1);
+        }
+    }
+
+    /**
+     * Send ZITADEL invite mails to silently-provisioned mirror rows
+     * (invited_at IS NULL, sync_status=synced). Idempotent — invited_at is
+     * stamped on success so re-runs only hit the still-pending rows.
+     *
+     * Usage: php app/console.php zitadel invitePending [--tenant=N] [--system=crm] [--dry-run] [--yes]
+     */
+    public function invitePendingAction(): void
+    {
+        $this->guardProvisioningWrites();
+
+        $flags = $this->flags();
+        $tenantFilter = isset($flags['tenant']) && ctype_digit((string) $flags['tenant']) ? (int) $flags['tenant'] : null;
+        $systemFilter = isset($flags['system']) ? (string) $flags['system'] : null;
+        $dryRun = isset($flags['dry-run']);
+
+        $provisioning = $this->di->get('zitadelProvisioningService');
+        $result = $provisioning->invitePending($tenantFilter, $systemFilter, $dryRun);
+        $this->printProvisioningResult($result);
+        $this->printDryRunLog($provisioning->zitadel($dryRun));
+
+        echo 'RESULT sent=' . $result['sent'] . ' failed=' . count($result['failed']) . "\n";
         if (!$result['ok']) {
             exit(1);
         }
