@@ -78,6 +78,7 @@ class ZitadelTask extends Task
         echo "  removeSsoUser <tenantId> <email> [--system=…]  revoke grants + converge removal\n";
         echo "  ssoUsers <tenantId>                          list mirrored SSO assignments\n";
         echo "  retrySsoUser <rowId>                         re-run convergence for one mirror row\n";
+        echo "  bulkProvisionCrmUsers [--tenant=N] [--limit=N]  silent bulk migration of CRM password users\n";
         echo "  provisionFixture <file.json>                 composite Stage 2 fixture setup\n";
         echo "  verifyFixture <file.json>                    automated matrix checks (PASS/FAIL)\n";
         echo "Flags: --dry-run  --yes  --password=…  --name=…\n";
@@ -1046,6 +1047,54 @@ class ZitadelTask extends Task
             echo "WARN {$warning}\n";
         }
         echo 'RESULT rows=' . count($rows) . "\n";
+    }
+
+    /**
+     * Bulk-provision existing CRM password-only users into ZITADEL.
+     * SILENT: no invite mails are sent. Duplicate emails within a tenant are
+     * skipped and reported. Everyone is granted the coarse 'member' role.
+     * See resource/ZitadelUserMigration/PLAN.md for the recorded decisions.
+     *
+     * Usage: php app/console.php zitadel bulkProvisionCrmUsers [--tenant=N] [--limit=N] [--dry-run] [--yes]
+     */
+    public function bulkProvisionCrmUsersAction(): void
+    {
+        $this->guardProvisioningWrites();
+
+        $flags = $this->flags();
+        $tenantFilter = isset($flags['tenant']) && ctype_digit((string) $flags['tenant']) ? (int) $flags['tenant'] : null;
+        $limit = isset($flags['limit']) && ctype_digit((string) $flags['limit']) ? (int) $flags['limit'] : 0;
+        $dryRun = isset($flags['dry-run']);
+
+        $provisioning = $this->di->get('zitadelProvisioningService');
+        $result = $provisioning->bulkProvisionCrmUsers($tenantFilter, $dryRun, $limit);
+        $this->printProvisioningResult($result);
+        $this->printDryRunLog($provisioning->zitadel($dryRun));
+
+        $totals = ['candidates' => 0, 'provisioned' => 0, 'dupe_emails' => 0, 'failed' => 0];
+        foreach ($result['report'] as $report) {
+            echo "tenant {$report['tenant_id']} ({$report['tenant_name']}): candidates={$report['candidates']}"
+                . " provisioned={$report['provisioned']}"
+                . ' dupes=' . count($report['skipped_duplicates'])
+                . ' failed=' . count($report['failed']) . "\n";
+            foreach ($report['skipped_duplicates'] as $dupe) {
+                echo "  DUPE {$dupe}\n";
+            }
+            foreach ($report['failed'] as $failure) {
+                echo "  FAIL {$failure}\n";
+            }
+            $totals['candidates'] += $report['candidates'];
+            $totals['provisioned'] += $report['provisioned'];
+            $totals['dupe_emails'] += count($report['skipped_duplicates']);
+            $totals['failed'] += count($report['failed']);
+        }
+
+        echo 'RESULT bulk_ok=' . $this->bool($result['ok']) . "\n";
+        echo "RESULT totals candidates={$totals['candidates']} provisioned={$totals['provisioned']}"
+            . " dupe_emails={$totals['dupe_emails']} failed={$totals['failed']}\n";
+        if (!$result['ok']) {
+            exit(1);
+        }
     }
 
     /**
