@@ -289,6 +289,195 @@ class ZitadelProvisioningService extends Injectable
     }
 
     /**
+     * Bulk-provision existing CRM password-only users into ZITADEL.
+     *
+     * Design decisions (resource/ZitadelUserMigration/PLAN.md, 2026-12-12):
+     *   * SILENT — no invite mails are sent; invited_at stays NULL as the
+     *     tracking signal for later controlled invite waves;
+     *   * duplicate emails within a tenant are SKIPPED and reported, never
+     *     merged — one email is one identity, and distinguishing people is a
+     *     human decision;
+     *   * everyone gets the coarse role 'member' — zitadel roles authorize
+     *     nothing in satellites, elevation is a deliberate per-user operation;
+     *   * unlike the central-onboarding push, this flow DOES pre-link
+     *     sso_subject + auth_provider='zitadel' into CRM admin_users (mirroring
+     *     exactly what lazy-linking writes at first SSO login) because that is
+     *     what makes central notification addressing work before first login.
+     *     The UPDATE carries a guard clause so an existing non-empty link is
+     *     never overwritten.
+     *
+     * @return array{ok:bool,steps:string[],errors:string[],warnings:string[],report:array}
+     */
+    public function bulkProvisionCrmUsers(?int $onlyTenantId, bool $dryRun, int $limit = 0): array
+    {
+        $out = ['ok' => true, 'steps' => [], 'errors' => [], 'warnings' => [], 'report' => []];
+
+        $zitadel = $this->zitadel($dryRun);
+
+        $where = "l.system = 'crm' AND l.sync_status != :unlinked";
+        $bind = ['unlinked' => TenantSystemLinks::SYNC_UNLINKED];
+        if ($onlyTenantId !== null) {
+            $where .= ' AND t.id = :tid';
+            $bind['tid'] = $onlyTenantId;
+        }
+        $tenants = $this->db->fetchAll(
+            "SELECT t.* FROM tenants t
+             JOIN tenant_system_links l ON l.tenant_id = t.id
+             WHERE {$where} ORDER BY t.id",
+            DbEnum::FETCH_ASSOC,
+            $bind
+        );
+        if ($tenants === []) {
+            $out['ok'] = false;
+            $out['errors'][] = 'no tenants linked to system crm' . ($onlyTenantId !== null ? " (tenant {$onlyTenantId})" : '');
+            return $out;
+        }
+
+        $db = $this->di->get('tenantSyncService')->satelliteDb('crm');
+        if ($db === null) {
+            $out['ok'] = false;
+            $out['errors'][] = "no satellite database configured for system 'crm'";
+            return $out;
+        }
+
+        $processed = 0;
+        foreach ($tenants as $tenant) {
+            $tenantId = (int) $tenant['id'];
+            $report = [
+                'tenant_id' => $tenantId,
+                'tenant_name' => (string) ($tenant['name'] ?? ''),
+                'candidates' => 0,
+                'provisioned' => 0,
+                'already_linked' => 0,
+                'skipped_duplicates' => [],
+                'failed' => [],
+            ];
+
+            $orgId = $this->zitadelOrgId($tenantId);
+            if ($orgId === null) {
+                $out['steps'][] = "tenant {$tenantId}: no zitadel link — running implicit onboarding first";
+                $onboard = $this->onboardTenant($tenantId, $dryRun);
+                array_push($out['steps'], ...$onboard['steps']);
+                if (!$onboard['ok']) {
+                    array_push($out['errors'], ...$onboard['errors']);
+                    $report['failed'][] = 'onboarding failed — tenant skipped';
+                    $out['report'][] = $report;
+                    $out['ok'] = false;
+                    continue;
+                }
+                $orgId = $onboard['orgId'];
+            }
+
+            $remoteTenant = $db->fetchOne(
+                "SELECT id FROM tenants WHERE public_id = :pid LIMIT 1",
+                DbEnum::FETCH_ASSOC,
+                ['pid' => $this->satelliteTenantKey($tenant, 'crm')]
+            );
+            if (!$remoteTenant) {
+                $report['failed'][] = 'tenant not replicated to crm yet — sync the tenant link first';
+                $out['report'][] = $report;
+                $out['ok'] = false;
+                continue;
+            }
+            $remoteTenantId = (int) $remoteTenant['id'];
+
+            $users = $db->fetchAll(
+                "SELECT id, email, name FROM admin_users
+                 WHERE tenant_id = :tid AND is_active = 1
+                   AND (sso_subject IS NULL OR sso_subject = '')
+                 ORDER BY id",
+                DbEnum::FETCH_ASSOC,
+                ['tid' => $remoteTenantId]
+            );
+
+            // Group by lowercase email — duplicates are skipped and reported,
+            // never merged (one email is one zitadel identity).
+            $byEmail = [];
+            foreach ($users as $user) {
+                $key = mb_strtolower(trim((string) $user['email']));
+                if ($key === '' || !filter_var($key, FILTER_VALIDATE_EMAIL)) {
+                    $report['failed'][] = "user #{$user['id']}: invalid email — skipped";
+                    continue;
+                }
+                $byEmail[$key][] = $user;
+            }
+            $eligible = [];
+            foreach ($byEmail as $key => $rows) {
+                if (count($rows) > 1) {
+                    $report['skipped_duplicates'][] = $key . ' (' . count($rows) . ' rows: ids '
+                        . implode(',', array_column($rows, 'id')) . ')';
+                    continue;
+                }
+                $eligible[] = $rows[0];
+            }
+            $report['candidates'] = count($eligible);
+
+            foreach ($eligible as $user) {
+                if ($limit > 0 && $processed >= $limit) {
+                    break 2;
+                }
+                $processed++;
+
+                $crmUserId = (int) $user['id'];
+                $email = mb_strtolower(trim((string) $user['email']));
+                $displayName = trim((string) ($user['name'] ?? '')) ?: $email;
+                $invitedAt = null; // silent provision — controlled invite waves later
+
+                try {
+                    $zUser = $zitadel->ensureUser($email, $displayName, $orgId, null);
+                    $zitadelUserId = (string) $zUser['userId'];
+                } catch (\Throwable $e) {
+                    $report['failed'][] = "{$email}: ensureUser failed — {$e->getMessage()}";
+                    if (!$dryRun) {
+                        $this->upsertMirrorRow($tenantId, $email, $displayName, '', 'crm', 'member', null, TenantSsoUsers::SYNC_FAILED, 'ensureUser: ' . mb_substr($e->getMessage(), 0, 450));
+                    }
+                    $out['ok'] = false;
+                    continue;
+                }
+
+                try {
+                    $projectId = $this->projectIdForSystem($zitadel, 'crm');
+                    if ($projectId === null) {
+                        throw new \RuntimeException("project 'crm' not found");
+                    }
+                    $projectGrant = $zitadel->ensureProjectGrant($projectId, $orgId, TenantSsoUsers::ROLES);
+                    $zitadel->ensureUserGrant($zitadelUserId, $projectId, (string) $projectGrant['grantId'], ['member'], $orgId);
+                } catch (\Throwable $e) {
+                    $report['failed'][] = "{$email}: grant failed — {$e->getMessage()}";
+                    if (!$dryRun) {
+                        $this->upsertMirrorRow($tenantId, $email, $displayName, $zitadelUserId, 'crm', 'member', null, TenantSsoUsers::SYNC_FAILED, 'grant: ' . mb_substr($e->getMessage(), 0, 450));
+                    }
+                    $out['ok'] = false;
+                    continue;
+                }
+
+                if (!$dryRun) {
+                    $this->upsertMirrorRow($tenantId, $email, $displayName, $zitadelUserId, 'crm', 'member', null, TenantSsoUsers::SYNC_SYNCED, null);
+
+                    // Pre-link the satellite row — exactly what lazy-linking
+                    // writes at first SSO login, guarded so an existing link
+                    // is never overwritten. auth_provider is write-only
+                    // metadata in CRM (nothing reads it in the auth flow), so
+                    // this cannot affect password login.
+                    $db->execute(
+                        "UPDATE admin_users SET sso_subject = :sub, auth_provider = 'zitadel'
+                         WHERE id = :id AND (sso_subject IS NULL OR sso_subject = '')",
+                        ['sub' => $zitadelUserId, 'id' => $crmUserId]
+                    );
+                }
+
+                $report['provisioned']++;
+            }
+
+            $out['steps'][] = "tenant {$tenantId}: candidates={$report['candidates']} provisioned={$report['provisioned']}"
+                . ' dupes=' . count($report['skipped_duplicates']) . ' failed=' . count($report['failed']);
+            $out['report'][] = $report;
+        }
+
+        return $out;
+    }
+
+    /**
      * Retry convergence for one mirror row — re-runs the full per-system
      * ensure chain (grant + push), not just the satellite write, so rows that
      * failed at the ZITADEL step also converge.
