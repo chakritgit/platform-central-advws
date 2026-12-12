@@ -244,6 +244,14 @@ $router->addPost('/sysadmin/tenants/{id:[0-9]+}/sso-users/retry', [
     'controller' => 'sys-admin',
     'action' => 'ssoUsersRetry'
 ]);
+$router->addPost('/sysadmin/tenants/{id:[0-9]+}/sso-users/invite', [
+    'controller' => 'sys-admin',
+    'action' => 'ssoUsersInvite'
+]);
+$router->addPost('/sysadmin/tenants/{id:[0-9]+}/sso-users/invite-pending', [
+    'controller' => 'sys-admin',
+    'action' => 'ssoUsersInvitePending'
+]);
 $router->addGet('/sysadmin/tenants/{id:[0-9]+}/sso-users/{row_id:[0-9]+}/diagnose', [
     'controller' => 'sys-admin',
     'action' => 'ssoUsersDiagnose'

@@ -492,14 +492,21 @@ class SysAdminController extends Controller
                     'invited_at' => $row['invited_at'],
                     'assignments' => [],
                     'has_failed' => false,
+                    'has_synced' => false,
                 ];
             }
             $ssoUsers[$email]['assignments'][] = $row;
             if ($row['sync_status'] === 'failed') {
                 $ssoUsers[$email]['has_failed'] = true;
             }
+            if ($row['sync_status'] === 'synced') {
+                $ssoUsers[$email]['has_synced'] = true;
+            }
             if (empty($ssoUsers[$email]['zitadel_user_id']) && !empty($row['zitadel_user_id'])) {
                 $ssoUsers[$email]['zitadel_user_id'] = $row['zitadel_user_id'];
+            }
+            if (empty($ssoUsers[$email]['invited_at']) && !empty($row['invited_at'])) {
+                $ssoUsers[$email]['invited_at'] = $row['invited_at'];
             }
         }
 
@@ -522,6 +529,20 @@ class SysAdminController extends Controller
             // Same migration-pending tolerance as the listing above.
         }
 
+        $ssoPendingInvites = 0;
+        try {
+            $pending = $this->db->fetchOne(
+                "SELECT COUNT(*) AS c FROM tenant_sso_users
+                 WHERE tenant_id = :tid AND invited_at IS NULL AND sync_status = :synced
+                   AND zitadel_user_id IS NOT NULL AND zitadel_user_id != ''",
+                DbEnum::FETCH_ASSOC,
+                ['tid' => $id, 'synced' => TenantSsoUsers::SYNC_SYNCED]
+            );
+            $ssoPendingInvites = (int) ($pending['c'] ?? 0);
+        } catch (\Throwable $e) {
+            // Same migration-pending tolerance.
+        }
+
         $this->view->setVar('title', $this->locale->t('sysadmin.tenants.edit.title'));
         $this->view->setVar('mode', 'edit');
         $this->view->setVar('tenant', $tenant);
@@ -534,6 +555,7 @@ class SysAdminController extends Controller
         $this->view->setVar('ssoZitadelLinked', $ssoZitadelLinked);
         $this->view->setVar('ssoLinkedSatellites', $ssoLinkedSatellites);
         $this->view->setVar('ssoWarnings', $ssoWarnings);
+        $this->view->setVar('ssoPendingInvites', $ssoPendingInvites);
         $this->view->setVar('ssoRoles', TenantSsoUsers::ROLES);
         $this->view->pick('sysadmin/tenants-action');
     }
@@ -924,6 +946,39 @@ class SysAdminController extends Controller
 
         $result = $this->di->get('zitadelProvisioningService')->removeSsoUser($id, $email);
         $this->flashProvisioningResult($result, 'sysadmin.flash.sso_user_removed');
+        return $this->response->redirect($redirect);
+    }
+
+    /**
+     * Send (or resend) the ZITADEL invite mail for one mirrored SSO user.
+     */
+    public function ssoUsersInviteAction()
+    {
+        $id = (int) $this->dispatcher->getParam('id');
+        $redirect = '/sysadmin/tenants/edit/' . $id;
+        $email = trim((string) $this->request->getPost('email', 'string', ''));
+
+        if ($email === '') {
+            $this->flashSession->error($this->locale->t('sysadmin.flash.sso_user_not_found'));
+            return $this->response->redirect($redirect);
+        }
+
+        $result = $this->di->get('zitadelProvisioningService')->inviteMirrorUser($id, $email);
+        $this->flashProvisioningResult($result, 'sysadmin.flash.sso_invite_sent');
+        return $this->response->redirect($redirect);
+    }
+
+    /**
+     * Send invites to every silently-provisioned (invited_at IS NULL) synced
+     * mirror row in this tenant — the UI entry of the invitePending wave.
+     */
+    public function ssoUsersInvitePendingAction()
+    {
+        $id = (int) $this->dispatcher->getParam('id');
+        $redirect = '/sysadmin/tenants/edit/' . $id;
+
+        $result = $this->di->get('zitadelProvisioningService')->invitePending($id, null, false);
+        $this->flashProvisioningResult($result, 'sysadmin.flash.sso_invites_sent');
         return $this->response->redirect($redirect);
     }
 

@@ -534,6 +534,17 @@
                             </button>
                         </form>
                         {% endif %}
+                        {% if ssoPendingInvites is defined and ssoPendingInvites > 0 %}
+                        <form method="POST" action="/sysadmin/tenants/{{ tenant['id']|escape }}/sso-users/invite-pending"
+                            class="js-confirm-form"
+                            data-confirm-title="{{ t('sysadmin.sso_users.confirm_invite_title') }}"
+                            data-confirm-body="{{ ssoPendingInvites }} {{ t('sysadmin.sso_users.confirm_invite_body') }}">
+                            <button type="submit"
+                                class="inline-flex items-center gap-2 px-4 py-2 bg-sky-600 text-white rounded-lg hover:bg-sky-700 transition-colors font-medium text-sm shadow-sm">
+                                <i class="fas fa-envelope"></i>{{ t('sysadmin.sso_users.invite_pending') }} ({{ ssoPendingInvites }})
+                            </button>
+                        </form>
+                        {% endif %}
                     </div>
 
                     {% if not ssoZitadelLinked %}
@@ -608,6 +619,19 @@
                                                 <button type="submit"
                                                     class="inline-flex items-center gap-1 text-sky-600 hover:text-sky-800 text-sm font-medium px-2 py-1 rounded-lg hover:bg-sky-50 transition">
                                                     <i class="fas fa-sync-alt"></i>{{ t('sysadmin.sso_users.retry') }}
+                                                </button>
+                                            </form>
+                                            {% endif %}
+                                            {% if ssoUser['has_synced'] and ssoUser['zitadel_user_id'] is not empty %}
+                                            <form action="/sysadmin/tenants/{{ tenant['id']|escape }}/sso-users/invite" method="POST" class="inline">
+                                                <input type="hidden" name="email" value="{{ ssoUser['email']|escape }}">
+                                                <button type="submit"
+                                                    class="inline-flex items-center gap-1 text-violet-600 hover:text-violet-800 text-sm font-medium px-2 py-1 rounded-lg hover:bg-violet-50 transition">
+                                                    {% if ssoUser['invited_at'] is not empty %}
+                                                    <i class="fas fa-rotate-right"></i>{{ t('sysadmin.sso_users.resend_invite') }}
+                                                    {% else %}
+                                                    <i class="fas fa-envelope"></i>{{ t('sysadmin.sso_users.invite') }}
+                                                    {% endif %}
                                                 </button>
                                             </form>
                                             {% endif %}
