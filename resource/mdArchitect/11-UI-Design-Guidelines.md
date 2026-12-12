@@ -134,15 +134,19 @@ Add `max-w-3xl` for narrow form pages, `space-y-8` for stacked card sections.
 
 <!-- Static content card -->
 <div class="bg-white rounded-xl border border-slate-200 shadow-sm">
-    <div class="px-6 py-4 border-b border-slate-200">
+    <div class="px-5 sm:px-6 py-4 border-b border-slate-200">
         <h2 class="font-semibold text-slate-900">Card heading</h2>
         <p class="text-xs text-slate-500 mt-1">Supporting text</p>
     </div>
-    <!-- body -->
+    <div class="px-5 sm:px-6 py-6">
+        <!-- body -->
+    </div>
 </div>
 ```
 
 - Card corner radius is **`rounded-xl`** on the outer shell; inner icon tiles use `rounded-lg` (`w-10 h-10 ... flex items-center justify-center` with `bg-{color}-50` + `text-{color}-600`).
+- Standard card header padding is `px-5 sm:px-6 py-4`; form/content body padding is `px-5 sm:px-6 py-6`. Compact sidebar cards may use `px-5 py-4` headers and `p-5` bodies.
+- Large stepped form panels (for example sysadmin workflows) may use `rounded-2xl`; keep the controls inside them at `rounded-lg`.
 - Icon tile colors: `blue`, `emerald`, `amber`, `purple` — pick per category, not per state.
 
 ### Buttons
@@ -193,59 +197,80 @@ Add `max-w-3xl` for narrow form pages, `space-y-8` for stacked card sections.
 
 ## Form Inputs
 
-This is the **canonical form control recipe**. All text-like inputs, selects, and textareas share one class string:
+This is the **canonical form control recipe**. One-line text-like inputs and selects share one class string; textareas use the multi-line variant documented below:
 
 ```html
 <input type="text" name="name"
-    class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-900 placeholder-slate-400 shadow-xs focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed transition">
+    class="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed transition-shadow">
 ```
 
-### Input padding
+### Input sizing and padding
 
 | Size | Padding classes | Use for |
 |------|-----------------|---------|
-| Small | `px-2.5 py-1.5 text-sm` | Dense filter bars, inline table editors |
-| **Default** | **`px-3 py-2`** | All standard form fields (text, email, number, password, date, select) |
-| Large | `px-4 py-2.5` | Login screens, hero search, single-field pages |
-| Search with icon | `pl-10 pr-3 py-2` | Icon sits at `absolute left-3` inside a `relative` wrapper |
-| Textarea | `px-3 py-2` + `rows="4"` | Same padding as default inputs |
+| Small | `h-9 px-2.5 text-sm` | Dense filter bars, inline table editors |
+| **Default** | **`h-10 px-3`** | All standard one-line form fields (text, email, number, password, date, select) |
+| Large | `h-11 px-4` | Login screens, hero search, single-field pages |
+| Search with icon | `h-10 pl-10 pr-3` | Icon sits at `absolute left-3` inside a `relative` wrapper |
+| Textarea | `px-3 py-2` + `rows="4"` | Multi-line controls use vertical padding instead of a fixed height |
 | Checkbox / radio | `w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500` | No padding — size via `w-4 h-4` |
+
+Textarea recipe:
+
+```html
+<textarea rows="4" class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow"></textarea>
+```
 
 Rules:
 
-- **Always set padding explicitly.** Tailwind 4's preflight resets inputs to `padding: 0` — an input without `px-*`/`py-*` renders flush against its border. The existing `w-full rounded-lg border-slate-300` pattern is missing padding; treat `px-3 py-2` as mandatory.
-- Keep padding symmetric (`px-3 py-2`), except icon inputs which get `pl-10`.
-- Selects use the same `px-3 py-2` and add `pr-8` if a custom chevron icon is placed on the right.
+- **Always set sizing explicitly.** Tailwind 4's preflight resets inputs to `padding: 0` — an input without `px-*` renders flush against its border. Standard one-line inputs and selects use `h-10 px-3`; do not add `py-2` to those fixed-height controls.
+- **Always write the border width.** `border-slate-300` only sets the color. Use `border border-slate-300`; a control without `border` can render borderless after preflight.
+- Keep horizontal padding symmetric (`px-3`), except icon inputs which get `pl-10`.
+- Selects use the same `h-10 px-3` and add `pr-8` if a custom chevron icon is placed on the right.
+- Standard controls do not need a shadow; the white surface plus slate border is enough. Use `transition-shadow` because the focus ring is rendered as a shadow.
 - In v4, `focus:outline-hidden` replaces `focus:outline-none`; pair it with `focus:ring-2 focus:ring-blue-500 focus:border-blue-500` so focus remains visible.
 
 ### Labels and structure
 
 ```html
 <div>
-    <label class="block text-sm font-medium text-slate-700 mb-1">Host</label>
-    <input required name="host" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm shadow-xs focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
-    <p class="text-xs text-slate-500 mt-1">Optional helper text.</p>
+    <label class="block text-sm font-medium text-slate-700 mb-1.5">Host</label>
+    <input required name="host" class="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white text-sm text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow">
+    <p class="text-xs text-slate-500 mt-1.5">Optional helper text.</p>
 </div>
 ```
 
-- Label: `block text-sm font-medium text-slate-700 mb-1`
-- Helper text: `text-xs text-slate-500 mt-1`
+- Label: `block text-sm font-medium text-slate-700 mb-1.5`
+- Helper text: `text-xs text-slate-500 mt-1.5`
 - Field spacing: `space-y-5` on the `<form>`; side-by-side fields use `grid md:grid-cols-2 gap-5`.
-- Required fields use the HTML `required` attribute; do not style with asterisks.
+- Required fields use the HTML `required` attribute. When a visible marker is needed, use a red asterisk plus screen-reader text (the sysadmin tenant form pattern).
 
 ### Input states
 
 ```html
 <!-- Error -->
-<input class="w-full px-3 py-2 rounded-lg border border-red-300 text-sm focus:outline-hidden focus:ring-2 focus:ring-red-500 focus:border-red-500">
-<p class="text-xs text-red-600 mt-1">This field is required.</p>
+<input class="w-full h-10 px-3 border border-red-300 rounded-lg text-sm focus:outline-hidden focus:ring-2 focus:ring-red-500 focus:border-red-500">
+<p class="text-xs text-red-600 mt-1.5">This field is required.</p>
 
 <!-- Disabled -->
-<input disabled class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 text-slate-500 cursor-not-allowed">
+<input disabled class="w-full h-10 px-3 border border-slate-300 rounded-lg bg-slate-50 text-slate-500 cursor-not-allowed">
 
 <!-- Read-only display (e.g. generated API key) -->
-<input readonly class="flex-1 px-3 py-2 rounded-lg border border-slate-300 font-mono text-sm bg-slate-50">
+<input readonly class="flex-1 h-10 px-3 border border-slate-300 rounded-lg font-mono text-sm bg-slate-50">
 ```
+
+### Inline input/action rows
+
+When buttons sit beside an input (copy, regenerate, lookup), give every control the same `h-10` height and use `gap-2`:
+
+```html
+<div class="flex flex-col sm:flex-row gap-2">
+    <input class="flex-1 h-10 px-3 border border-slate-300 rounded-lg bg-white text-sm text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow">
+    <button type="button" class="h-10 inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors">Copy</button>
+</div>
+```
+
+Do not combine `h-10` with `py-2` on the input or its sibling buttons; the fixed height already supplies the vertical rhythm.
 
 ### Checkbox / toggle row
 
@@ -322,8 +347,8 @@ Do instead:
 
 <!-- Form field -->
 <div>
-    <label class="block text-sm font-medium text-slate-700 mb-1">Label</label>
-    <input name="field" class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm placeholder-slate-400 shadow-xs focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed transition">
+    <label class="block text-sm font-medium text-slate-700 mb-1.5">Label</label>
+    <input name="field" class="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed transition-shadow">
 </div>
 
 <!-- Actions -->

@@ -173,6 +173,8 @@ return [
     'sysadmin.flash.link_not_found'           => ['en' => 'System link not found.', 'th' => 'ไม่พบการเชื่อมระบบ'],
     'sysadmin.flash.link_synced'              => ['en' => 'Tenant synced to %system%.', 'th' => 'ซิงก์ผู้เช่าไปยัง %system% แล้ว'],
     'sysadmin.flash.link_sync_failed'         => ['en' => 'Link saved, but sync failed: %error%', 'th' => 'บันทึกการเชื่อมแล้ว แต่ซิงก์ล้มเหลว: %error%'],
+    'sysadmin.flash.zitadel_org_sync_failed'  => ['en' => 'Zitadel organization mapping sync failed: %error%', 'th' => 'ซิงก์การแมปองค์กร Zitadel ล้มเหลว: %error%'],
+    'sysadmin.flash.central_tenant_map_sync_failed' => ['en' => 'Central tenant mapping sync failed: %error%', 'th' => 'ซิงก์การแมปผู้เช่าส่วนกลางล้มเหลว: %error%'],
     'sysadmin.flash.links_resync_failed'      => ['en' => 'Tenant saved, but %n% link(s) failed to re-sync.', 'th' => 'บันทึกผู้เช่าแล้ว แต่ซิงก์การเชื่อมล้มเหลว %n% รายการ'],
     'sysadmin.links.sync_now'                 => ['en' => 'Sync now', 'th' => 'ซิงก์ตอนนี้'],
     'sysadmin.links.provision_title'          => ['en' => 'Satellite Systems', 'th' => 'ระบบภายนอก'],

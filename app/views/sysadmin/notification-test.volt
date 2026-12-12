@@ -42,20 +42,20 @@
     <div class="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
         <form id="notification-test-form" method="POST" action="/sysadmin/notification-test/publish" class="xl:col-span-2 space-y-6" novalidate>
             <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                <div class="px-6 py-5 border-b border-slate-100 flex items-start gap-4">
+                <div class="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-start gap-4">
                     <div class="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center text-sm font-bold shrink-0">1</div>
                     <div>
                         <h2 class="text-lg font-semibold text-slate-900 notosan">{{ t('sysadmin.notification_test.step_target') }}</h2>
                         <p class="text-sm text-slate-500 mt-1 notosan">{{ t('sysadmin.notification_test.step_target_desc') }}</p>
                     </div>
                 </div>
-                <div class="p-6 grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div class="px-5 sm:px-6 py-6 grid grid-cols-1 md:grid-cols-2 gap-5">
                     <div>
-                        <label for="central_tenant_id" class="flex items-center gap-2 text-sm font-medium text-slate-700 mb-1.5">
+                        <label for="central_tenant_id" class="block text-sm font-medium text-slate-700 mb-1.5">
                             {{ t('sysadmin.notification_test.central_tenant') }}
                             <span class="text-red-500">*</span>
                         </label>
-                        <select id="central_tenant_id" name="central_tenant_id" class="w-full rounded-xl border-slate-300 text-sm shadow-sm focus:border-blue-500 focus:ring-blue-500">
+                        <select id="central_tenant_id" name="central_tenant_id" class="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow">
                             <option value="0">{{ t('sysadmin.notification_test.select_tenant') }}</option>
                             {% for tenant in tenants %}
                             <option value="{{ tenant['id'] }}" {% if input['central_tenant_id'] == tenant['id'] %}selected{% endif %}>{{ tenant['name']|escape }} (#{{ tenant['id'] }})</option>
@@ -63,11 +63,11 @@
                         </select>
                     </div>
                     <div>
-                        <label for="target_system" class="flex items-center gap-2 text-sm font-medium text-slate-700 mb-1.5">
+                        <label for="target_system" class="block text-sm font-medium text-slate-700 mb-1.5">
                             {{ t('sysadmin.notification_test.target_system') }}
                             <span class="text-red-500">*</span>
                         </label>
-                        <select id="target_system" name="target_system" class="w-full rounded-xl border-slate-300 text-sm shadow-sm focus:border-blue-500 focus:ring-blue-500">
+                        <select id="target_system" name="target_system" class="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white text-sm text-slate-900 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow">
                             {% for system in systems %}
                             <option value="{{ system }}" {% if input['target_system'] == system %}selected{% endif %}>{{ system }}</option>
                             {% endfor %}
@@ -75,46 +75,46 @@
                     </div>
                     <div class="md:col-span-2">
                         <div class="flex items-center justify-between gap-3 mb-1.5">
-                            <label for="target_tenant_id" class="flex items-center gap-2 text-sm font-medium text-slate-700">
+                            <label for="target_tenant_id" class="block text-sm font-medium text-slate-700">
                                 {{ t('sysadmin.notification_test.target_tenant') }}
                                 <span class="text-red-500">*</span>
                             </label>
                             <span id="target-resolution-badge" class="hidden inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium"></span>
                         </div>
-                        <input id="target_tenant_id" name="target_tenant_id" value="{{ input['target_tenant_id']|escape }}" class="w-full rounded-xl border-slate-300 text-sm font-mono shadow-sm focus:border-blue-500 focus:ring-blue-500" placeholder="{{ t('sysadmin.notification_test.target_tenant_placeholder') }}">
+                        <input id="target_tenant_id" name="target_tenant_id" value="{{ input['target_tenant_id']|escape }}" class="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white font-mono text-sm text-slate-900 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow" placeholder="{{ t('sysadmin.notification_test.target_tenant_placeholder') }}">
                         <p class="text-xs text-slate-500 mt-1.5">{{ t('sysadmin.notification_test.target_tenant_hint') }}</p>
                     </div>
                 </div>
             </section>
 
             <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                <div class="px-6 py-5 border-b border-slate-100 flex items-start gap-4">
+                <div class="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-start gap-4">
                     <div class="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center text-sm font-bold shrink-0">2</div>
                     <div>
                         <h2 class="text-lg font-semibold text-slate-900 notosan">{{ t('sysadmin.notification_test.step_recipient') }}</h2>
                         <p class="text-sm text-slate-500 mt-1 notosan">{{ t('sysadmin.notification_test.step_recipient_desc') }}</p>
                     </div>
                 </div>
-                <div class="p-6 space-y-5">
+                <div class="px-5 sm:px-6 py-6 space-y-5">
                     <div class="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 flex gap-3">
                         <i class="fas fa-circle-info text-blue-600 mt-0.5"></i>
                         <p class="text-sm text-blue-800 notosan">{{ t('sysadmin.notification_test.recipient_identity_help') }}</p>
                     </div>
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
                         <div>
-                            <label for="zitadel_sub" class="flex items-center gap-2 text-sm font-medium text-slate-700 mb-1.5">
+                            <label for="zitadel_sub" class="block text-sm font-medium text-slate-700 mb-1.5">
                                 {{ t('sysadmin.notification_test.zitadel_sub') }}
                                 <span class="text-red-500">*</span>
                             </label>
-                            <input id="zitadel_sub" name="zitadel_sub" value="{{ input['zitadel_sub']|escape }}" class="w-full rounded-xl border-slate-300 text-sm font-mono shadow-sm focus:border-blue-500 focus:ring-blue-500" placeholder="403043704102727997">
+                            <input id="zitadel_sub" name="zitadel_sub" value="{{ input['zitadel_sub']|escape }}" class="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white font-mono text-sm text-slate-900 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow" placeholder="403043704102727997">
                             <p class="text-xs text-slate-500 mt-1.5">{{ t('sysadmin.notification_test.zsub_help') }}</p>
                         </div>
                         <div>
-                            <label for="remote_user_id" class="flex items-center gap-2 text-sm font-medium text-slate-700 mb-1.5">
+                            <label for="remote_user_id" class="block text-sm font-medium text-slate-700 mb-1.5">
                                 {{ t('sysadmin.notification_test.remote_user') }}
                                 <span class="text-red-500">*</span>
                             </label>
-                            <input id="remote_user_id" name="remote_user_id" value="{{ input['remote_user_id']|escape }}" class="w-full rounded-xl border-slate-300 text-sm font-mono shadow-sm focus:border-blue-500 focus:ring-blue-500" placeholder="42">
+                            <input id="remote_user_id" name="remote_user_id" value="{{ input['remote_user_id']|escape }}" class="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white font-mono text-sm text-slate-900 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow" placeholder="42">
                             <p class="text-xs text-slate-500 mt-1.5">{{ t('sysadmin.notification_test.remote_user_help') }}</p>
                         </div>
                     </div>
@@ -122,33 +122,33 @@
             </section>
 
             <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                <div class="px-6 py-5 border-b border-slate-100 flex items-start gap-4">
+                <div class="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-start gap-4">
                     <div class="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center text-sm font-bold shrink-0">3</div>
                     <div>
                         <h2 class="text-lg font-semibold text-slate-900 notosan">{{ t('sysadmin.notification_test.step_message') }}</h2>
                         <p class="text-sm text-slate-500 mt-1 notosan">{{ t('sysadmin.notification_test.step_message_desc') }}</p>
                     </div>
                 </div>
-                <div class="p-6 space-y-5">
+                <div class="px-5 sm:px-6 py-6 space-y-5">
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
                         <div>
-                            <label for="template_code" class="flex items-center gap-2 text-sm font-medium text-slate-700 mb-1.5">
+                            <label for="template_code" class="block text-sm font-medium text-slate-700 mb-1.5">
                                 {{ t('sysadmin.notification_test.template_code') }}
                                 <span class="text-red-500">*</span>
                             </label>
-                            <input id="template_code" name="template_code" value="{{ input['template_code']|escape }}" class="w-full rounded-xl border-slate-300 text-sm font-mono shadow-sm focus:border-blue-500 focus:ring-blue-500">
+                            <input id="template_code" name="template_code" value="{{ input['template_code']|escape }}" class="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white font-mono text-sm text-slate-900 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow">
                             <p class="text-xs text-slate-500 mt-1.5">{{ t('sysadmin.notification_test.template_help') }}</p>
                         </div>
                         <div>
-                            <label for="category" class="flex items-center gap-2 text-sm font-medium text-slate-700 mb-1.5">
+                            <label for="category" class="block text-sm font-medium text-slate-700 mb-1.5">
                                 {{ t('sysadmin.notification_test.category') }}
                                 <span class="text-red-500">*</span>
                             </label>
-                            <input id="category" name="category" value="{{ input['category']|escape }}" class="w-full rounded-xl border-slate-300 text-sm font-mono shadow-sm focus:border-blue-500 focus:ring-blue-500">
+                            <input id="category" name="category" value="{{ input['category']|escape }}" class="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white font-mono text-sm text-slate-900 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow">
                         </div>
                         <div class="md:col-span-2">
                             <label for="external_ref_id" class="block text-sm font-medium text-slate-700 mb-1.5">{{ t('sysadmin.notification_test.external_ref') }}</label>
-                            <input id="external_ref_id" name="external_ref_id" value="{{ input['external_ref_id']|escape }}" class="w-full rounded-xl border-slate-300 text-sm font-mono shadow-sm focus:border-blue-500 focus:ring-blue-500">
+                            <input id="external_ref_id" name="external_ref_id" value="{{ input['external_ref_id']|escape }}" class="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white font-mono text-sm text-slate-900 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow">
                             <p class="text-xs text-slate-500 mt-1.5">{{ t('sysadmin.notification_test.external_ref_help') }}</p>
                         </div>
                     </div>
@@ -157,36 +157,36 @@
                             <label for="vars_json" class="block text-sm font-medium text-slate-700">{{ t('sysadmin.notification_test.vars_json') }}</label>
                             <span id="vars-json-status" class="text-xs font-medium"></span>
                         </div>
-                        <textarea id="vars_json" name="vars_json" rows="5" class="w-full rounded-xl border-slate-300 text-sm font-mono shadow-sm focus:border-blue-500 focus:ring-blue-500" spellcheck="false">{{ input['vars_json']|escape }}</textarea>
+                        <textarea id="vars_json" name="vars_json" rows="5" class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono text-sm text-slate-900 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow" spellcheck="false">{{ input['vars_json']|escape }}</textarea>
                         <p class="text-xs text-slate-500 mt-1.5">{{ t('sysadmin.notification_test.vars_help') }}</p>
                     </div>
                 </div>
             </section>
 
             <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                <div class="px-6 py-5 border-b border-slate-100 flex items-start gap-4">
+                <div class="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-start gap-4">
                     <div class="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center text-sm font-bold shrink-0">4</div>
                     <div>
                         <h2 class="text-lg font-semibold text-slate-900 notosan">{{ t('sysadmin.notification_test.step_delivery') }}</h2>
                         <p class="text-sm text-slate-500 mt-1 notosan">{{ t('sysadmin.notification_test.step_delivery_desc') }}</p>
                     </div>
                 </div>
-                <div class="p-6">
+                <div class="px-5 sm:px-6 py-6">
                     <div class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 flex gap-3 mb-5">
                         <i class="fas fa-triangle-exclamation text-amber-600 mt-0.5"></i>
                         <p class="text-sm text-amber-800 notosan">{{ t('sysadmin.notification_test.idempotency_warning') }}</p>
                     </div>
-                    <label for="idempotency_key" class="flex items-center gap-2 text-sm font-medium text-slate-700 mb-1.5">
+                    <label for="idempotency_key" class="block text-sm font-medium text-slate-700 mb-1.5">
                         {{ t('sysadmin.notification_test.idempotency_key') }}
                         <span class="text-red-500">*</span>
                     </label>
                     <div class="flex flex-col sm:flex-row gap-2">
-                        <input id="idempotency_key" name="idempotency_key" value="{{ input['idempotency_key']|escape }}" class="flex-1 rounded-xl border-slate-300 text-sm font-mono shadow-sm focus:border-blue-500 focus:ring-blue-500">
-                        <button type="button" id="regenerate-key" class="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+                        <input id="idempotency_key" name="idempotency_key" value="{{ input['idempotency_key']|escape }}" class="flex-1 h-10 px-3 border border-slate-300 rounded-lg bg-white font-mono text-sm text-slate-900 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow">
+                        <button type="button" id="regenerate-key" class="h-10 inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors">
                             <i class="fas fa-rotate"></i>
                             {{ t('sysadmin.notification_test.regenerate_key') }}
                         </button>
-                        <button type="button" data-copy-target="idempotency_key" class="copy-button inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+                        <button type="button" data-copy-target="idempotency_key" class="copy-button h-10 inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors">
                             <i class="fas fa-copy"></i>
                             {{ t('sysadmin.notification_test.copy') }}
                         </button>
