@@ -478,6 +478,61 @@ class ZitadelProvisioningService extends Injectable
     }
 
     /**
+     * Send the ZITADEL invite (initialization) mail to mirrored SSO users who
+     * were silently provisioned — every tenant_sso_users row with
+     * invited_at IS NULL and sync_status = synced. Sets invited_at on success
+     * so re-runs are naturally idempotent and the wave can be resumed after
+     * partial failure. Companion step of bulkProvisionCrmUsers.
+     *
+     * @return array{ok:bool,steps:string[],errors:string[],warnings:string[],sent:int,failed:array}
+     */
+    public function invitePending(?int $onlyTenantId, ?string $onlySystem, bool $dryRun): array
+    {
+        $out = ['ok' => true, 'steps' => [], 'errors' => [], 'warnings' => [], 'sent' => 0, 'failed' => []];
+
+        $where = "invited_at IS NULL AND sync_status = :synced AND zitadel_user_id IS NOT NULL AND zitadel_user_id != ''";
+        $bind = ['synced' => TenantSsoUsers::SYNC_SYNCED];
+        if ($onlyTenantId !== null) {
+            $where .= ' AND tenant_id = :tid';
+            $bind['tid'] = $onlyTenantId;
+        }
+        if ($onlySystem !== null) {
+            $where .= ' AND system = :system';
+            $bind['system'] = $onlySystem;
+        }
+        $rows = $this->db->fetchAll(
+            "SELECT id, tenant_id, email, system, zitadel_user_id FROM tenant_sso_users WHERE {$where} ORDER BY tenant_id, id",
+            DbEnum::FETCH_ASSOC,
+            $bind
+        );
+        if ($rows === []) {
+            $out['steps'][] = 'no pending invites — nothing to do';
+            return $out;
+        }
+
+        $zitadel = $this->zitadel($dryRun);
+        foreach ($rows as $row) {
+            $email = (string) $row['email'];
+            try {
+                $zitadel->sendUserInvite((string) $row['zitadel_user_id']);
+                if (!$dryRun) {
+                    $this->db->execute(
+                        'UPDATE tenant_sso_users SET invited_at = :ts WHERE id = :id',
+                        ['ts' => gmdate('Y-m-d H:i:s'), 'id' => (int) $row['id']]
+                    );
+                }
+                $out['sent']++;
+                $out['steps'][] = "invited {$email} (tenant {$row['tenant_id']}, {$row['system']})";
+            } catch (\Throwable $e) {
+                $out['ok'] = false;
+                $out['failed'][] = "{$email} (tenant {$row['tenant_id']}): {$e->getMessage()}";
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * Retry convergence for one mirror row — re-runs the full per-system
      * ensure chain (grant + push), not just the satellite write, so rows that
      * failed at the ZITADEL step also converge.
